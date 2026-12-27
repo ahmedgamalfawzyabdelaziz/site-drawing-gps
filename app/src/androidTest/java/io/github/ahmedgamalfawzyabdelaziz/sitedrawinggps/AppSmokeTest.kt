@@ -1403,49 +1403,25 @@ class AppSmokeTest {
                 }
             }
             assertTrue("tools panel did not open", toolsOpen)
-            // Ensure satellite is really on via its Tools
-            // checkbox (sliders only compose when it is on);
-            // rail taps alone proved flaky ground truth.
-            var satLabel = device.findObject(By.textContains("قمر صناعي (يحتاج"))
-            repeat(20) {
-                if (satLabel == null) {
-                    device.swipe(
-                        device.displayWidth / 3, device.displayHeight * 62 / 100,
-                        device.displayWidth / 3, device.displayHeight * 42 / 100, 20,
-                    )
-                    Thread.sleep(400)
-                    satLabel = device.findObject(
-                        By.textContains("قمر صناعي (يحتاج"),
-                    )
-                }
+            // Scroll the panel with UiScrollable's own search,
+            // which walks the semantics tree instead of guessing
+            // swipe distances (manual swipes kept overshooting
+            // to the panel bottom, past the slider).
+            val scroller = androidx.test.uiautomator.UiScrollable(
+                androidx.test.uiautomator.UiSelector().scrollable(true),
+            )
+            scroller.setAsVerticalList()
+            val found = try {
+                scroller.scrollTextIntoView("شفافية القمر الصناعي")
+            } catch (_: Exception) {
+                false
             }
-            assertTrue("satellite checkbox label missing", satLabel != null)
-            val satBox = device.findObjects(By.checkable(true))
-                .minByOrNull {
-                    kotlin.math.abs(
-                        it.visibleBounds.centerY() -
-                            satLabel!!.visibleBounds.centerY(),
-                    )
-                }
-            if (satBox != null && !satBox.isChecked) {
-                satBox.click()
-                Thread.sleep(800)
-            }
-            var slider = device.findObject(By.text("شفافية القمر الصناعي"))
-            // Tools panel grew (updates section): scroll in small
-            // steps and check after each — big swipes overshoot
-            // past the slider to the panel bottom (screenshot
-            // evidence), where it is off-screen again.
-            repeat(30) {
-                if (slider == null) {
-                    device.swipe(
-                        device.displayWidth / 3, device.displayHeight * 58 / 100,
-                        device.displayWidth / 3, device.displayHeight * 46 / 100, 60,
-                    )
-                    Thread.sleep(700)
-                    slider = device.findObject(By.text("شفافية القمر الصناعي"))
-                        ?: device.findObject(By.desc("شفافية القمر الصناعي"))
-                }
+            Thread.sleep(600)
+            val slider = if (found) {
+                device.findObject(By.text("شفافية القمر الصناعي"))
+                    ?: device.findObject(By.desc("شفافية القمر الصناعي"))
+            } else {
+                null
             }
             shot(scenario, "ar-satellite-opacity.png")
             assertTrue("satellite opacity slider missing", slider != null)
