@@ -83,6 +83,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
@@ -486,7 +487,15 @@ private fun App() {
     var gpsWanted by remember { mutableStateOf(true) }
 
     var satelliteOn by remember { mutableStateOf(false) }
-    var drawingAlpha by remember { mutableStateOf(1f) }
+    val alphaPrefs = remember {
+        context.getSharedPreferences("state", Context.MODE_PRIVATE)
+    }
+    var drawingAlpha by remember {
+        mutableStateOf(alphaPrefs.getFloat("drawingAlpha", 1f).coerceIn(0.1f, 1f))
+    }
+    var satelliteAlpha by remember {
+        mutableStateOf(alphaPrefs.getFloat("satelliteAlpha", 1f).coerceIn(0.1f, 1f))
+    }
     val tileCache = remember { mutableStateMapOf<String, Bitmap>() }
     val lastSatZoom = remember { intArrayOf(-1) }
     var tileCacheBytes by remember { mutableStateOf(0L) }
@@ -1691,11 +1700,19 @@ private fun App() {
         // Viewer: drawing dominates; rail + panels float over it.
         Box(
             modifier = Modifier.fillMaxWidth().weight(1f)
-                .background(Navy),
+                .background(Navy)
+                // Drawing/satellite/grid must never paint over the
+                // header or warning banner above this box: Compose
+                // drawing is not clipped to layout bounds by
+                // default, and the raster bitmap carries a margin
+                // beyond the viewport (v0.2.0 phone report: lines
+                // and satellite imagery spilled over the top bar,
+                // worst when rotated/zoomed).
+                .clipToBounds(),
         ) {
             val density = LocalDensity.current
             Canvas(
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().clipToBounds()
                     // One detector for tap + one-finger pan + pinch.
                     // Two competing detectors (transform + tap) and
                     // centroid jumps when a finger is added/lifted
@@ -1825,7 +1842,7 @@ private fun App() {
                     drawSatellite(
                         cal, viewScale, viewOx, viewOy, viewRot,
                         size.width, size.height,
-                        tileCache,
+                        tileCache, satelliteAlpha,
                         onTileZoom = { z ->
                             if (z != lastSatZoom[0]) {
                                 lastSatZoom[0] = z
@@ -2567,9 +2584,28 @@ private fun App() {
                         Text("شفافية اللوحة")
                         Slider(
                             value = drawingAlpha,
-                            onValueChange = { drawingAlpha = it },
+                            onValueChange = {
+                                drawingAlpha = it
+                                alphaPrefs.edit().putFloat("drawingAlpha", it).apply()
+                            },
                             valueRange = 0.1f..1f,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f)
+                                .semantics { contentDescription = "شفافية اللوحة" },
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("شفافية القمر الصناعي")
+                        Slider(
+                            value = satelliteAlpha,
+                            onValueChange = {
+                                satelliteAlpha = it
+                                alphaPrefs.edit().putFloat("satelliteAlpha", it).apply()
+                            },
+                            valueRange = 0.1f..1f,
+                            modifier = Modifier.weight(1f)
+                                .semantics {
+                                    contentDescription = "شفافية القمر الصناعي"
+                                },
                         )
                     }
                 }
@@ -3056,6 +3092,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
     width: Float,
     height: Float,
     cache: Map<String, Bitmap>,
+    alpha: Float = 1f,
     onTileZoom: (Int) -> Unit = {},
     requestTile: (String, Int, Int, Int) -> Unit,
 ) {
@@ -3143,7 +3180,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
                 // neighbour, i.e. blocky pixels when zooming in.
                 canvas.nativeCanvas.drawBitmap(
                     bitmap, matrix,
-                    Paint(Paint.FILTER_BITMAP_FLAG),
+                    Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                        this.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+                    },
                 )
             }
         }

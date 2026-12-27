@@ -153,7 +153,21 @@ fun renderVector(
     val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val s = viewScale * res
-    canvas.translate((res * (viewOx - bx)).toFloat(), (res * (viewOy - by)).toFloat())
+    // Rasterise in LOCAL coordinates around the view centre.
+    // Real drawings sit on a national grid with coordinates in
+    // the hundreds of thousands; feeding those raw values to
+    // float Path/Matrix math at deep zoom makes the translate
+    // (tens of millions of pixels) cancel catastrophically in
+    // float, and stroked geometry vanished while text survived
+    // (v0.2.0 phone report: past a certain scale only the plot
+    // number remained). Subtracting a double-precision origin
+    // keeps every float small at any zoom.
+    val originX = (canvasW / 2.0 - viewOx) / viewScale
+    val originY = -(canvasH / 2.0 - viewOy) / viewScale
+    canvas.translate(
+        (res * (viewOx - bx + originX * viewScale)).toFloat(),
+        (res * (viewOy - by - originY * viewScale)).toFloat(),
+    )
     canvas.scale(s.toFloat(), (-s).toFloat())
 
     // Visible drawing region: inverse-transform the bitmap rect
@@ -209,7 +223,10 @@ fun renderVector(
                 }
                 paint.textSize = max(e.height, 1.0).toFloat()
                 canvas.save()
-                canvas.translate(e.points[0].x.toFloat(), e.points[0].y.toFloat())
+                canvas.translate(
+                    (e.points[0].x - originX).toFloat(),
+                    (e.points[0].y - originY).toFloat(),
+                )
                 canvas.scale(1f, -1f)
                 canvas.rotate(-e.rotation.toFloat())
                 canvas.drawText(e.text, 0f, 0f, paint)
@@ -217,8 +234,8 @@ fun renderVector(
             }
             e.type == "point" -> {
                 val list = pointCoords.getOrPut(color) { mutableListOf() }
-                list.add(e.points[0].x.toFloat())
-                list.add(e.points[0].y.toFloat())
+                list.add((e.points[0].x - originX).toFloat())
+                list.add((e.points[0].y - originY).toFloat())
             }
             else -> {
                 val pts = Lod.simplify(e.points, simplifyDist)
@@ -226,9 +243,15 @@ fun renderVector(
                     .getOrPut(color) { Path() }
                 pts.forEachIndexed { idx, p ->
                     if (idx == 0) {
-                        path.moveTo(p.x.toFloat(), p.y.toFloat())
+                        path.moveTo(
+                            (p.x - originX).toFloat(),
+                            (p.y - originY).toFloat(),
+                        )
                     } else {
-                        path.lineTo(p.x.toFloat(), p.y.toFloat())
+                        path.lineTo(
+                            (p.x - originX).toFloat(),
+                            (p.y - originY).toFloat(),
+                        )
                     }
                 }
                 if (e.closed) path.close()

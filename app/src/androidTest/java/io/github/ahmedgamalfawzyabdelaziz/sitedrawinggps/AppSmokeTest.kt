@@ -597,7 +597,7 @@ class AppSmokeTest {
                     .put("c", cal.matrix.c).put("d", cal.matrix.d)
                     .put("e", cal.matrix.e).put("f", cal.matrix.f)
                     .put("maxResidual", 0.0)
-                    .put("note", "test calibration"),
+                    .put("note", "ربط العينة التجريبية"),
             ).toString(),
         )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -797,7 +797,7 @@ class AppSmokeTest {
                 .put("c", cal.matrix.c).put("d", cal.matrix.d)
                 .put("e", cal.matrix.e).put("f", cal.matrix.f)
                 .put("maxResidual", 0.0)
-                .put("note", "test calibration"),
+                .put("note", "ربط العينة التجريبية"),
         )
         stateFile.writeText(root.toString())
         val testPkg = InstrumentationRegistry.getInstrumentation()
@@ -1099,6 +1099,240 @@ class AppSmokeTest {
             }
             shot(scenario, "ar-satellite-cache.png")
             assertTrue("satellite cache UI missing in tools", cacheText != null)
+        }
+    }
+
+    @Test
+    fun deepZoomLargeCoordinatesKeepLinesVisible() {
+        // v0.2.0 phone report: zooming past a certain scale made
+        // the drawing cut away, leaving only the plot number.
+        // Real drawings sit on a national grid (coordinates in
+        // the hundreds of thousands); rasterising those raw
+        // values through float Path/Matrix math at deep zoom
+        // lost the stroked geometry. Same case here: synthetic
+        // plot at large coordinates, deep zoom, lines must be
+        // present in the raster; zooming back out must too.
+        val ox0 = 500_000.0
+        val oy0 = 700_000.0
+        val entities = listOf(
+            Entity(
+                "polyline", "L",
+                listOf(
+                    Pt(ox0, oy0), Pt(ox0 + 30, oy0),
+                    Pt(ox0 + 30, oy0 + 20), Pt(ox0, oy0 + 20),
+                ),
+                closed = true,
+            ),
+            Entity("line", "L", listOf(Pt(ox0, oy0), Pt(ox0 + 30, oy0 + 20))),
+            Entity("line", "L", listOf(Pt(ox0, oy0 + 20), Pt(ox0 + 30, oy0))),
+            Entity(
+                "text", "L", listOf(Pt(ox0 + 12, oy0 + 8)),
+                text = "119", height = 6.0,
+            ),
+        )
+        val layers = listOf(LayerInfo("L", 0xFFF2F2F7, true))
+        val drawing = DxfDrawing(
+            entities, layers,
+            Bounds(ox0 - 20, oy0 - 20, ox0 + 50, oy0 + 40),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val visible = BooleanArray(1) { true }
+        val canvasW = 1080f
+        val canvasH = 1600f
+        fun renderAt(scale: Double): RenderedVector {
+            val viewOx = canvasW / 2 - (ox0 + 15) * scale
+            val viewOy = canvasH / 2 + (oy0 + 10) * scale
+            return renderVector(
+                index, visible, "synthetic-deep", 0, 1f,
+                scale, viewOx, viewOy, canvasW, canvasH,
+            )!!
+        }
+        fun brightPixels(r: RenderedVector): Int {
+            var n = 0
+            var x = 0
+            while (x < r.bitmap.width) {
+                var y = 0
+                while (y < r.bitmap.height) {
+                    if (r.bitmap.getPixel(x, y) != 0) n++
+                    y += 2
+                }
+                x += 2
+            }
+            return n
+        }
+        val deep = renderAt(34.0)
+        assertTrue("deep zoom drew nothing", deep.drawn >= 3)
+        val deepBright = brightPixels(deep)
+        assertTrue(
+            "deep zoom lines vanished (bright=$deepBright drawn=${deep.drawn})",
+            deepBright > 400,
+        )
+        // Left plot boundary must rasterise near its true screen
+        // position (x = centre - 15m * 34px/m), not collapse.
+        val boundaryScreenX = canvasW / 2 - 15 * 34.0
+        val bxPx = ((boundaryScreenX - deep.bx) * deep.res).toInt()
+        var boundaryBright = 0
+        for (x in (bxPx - 6)..(bxPx + 6)) {
+            if (x !in 0 until deep.bitmap.width) continue
+            var y = 0
+            while (y < deep.bitmap.height) {
+                if (deep.bitmap.getPixel(x, y) != 0) boundaryBright++
+                y += 2
+            }
+        }
+        assertTrue(
+            "plot boundary missing at deep zoom (bright=$boundaryBright)",
+            boundaryBright > 50,
+        )
+        val out = renderAt(2.0)
+        assertTrue(
+            "zoomed-out render blank",
+            brightPixels(out) > 100,
+        )
+    }
+
+    @Test
+    fun drawingNeverPaintsOverHeader() {
+        // v0.2.0 phone report: drawing/satellite lines spilled
+        // over the top bar and warning banner, worst rotated or
+        // zoomed. Compose drawing is not clipped to layout
+        // bounds by default; the viewer must clip explicitly.
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            val w = device.displayWidth.toFloat()
+            val h = device.displayHeight.toFloat()
+            val cx = w * 0.5f
+            val cy = h * 0.55f
+            // Pinch-zoom deep twice so drawing content fills the
+            // canvas and its margin would cross the header.
+            repeat(2) {
+                val t0 = android.os.SystemClock.uptimeMillis()
+                sendTouch(android.view.MotionEvent.ACTION_DOWN, listOf(cx - 60f to cy), t0)
+                sendTouch(
+                    android.view.MotionEvent.ACTION_POINTER_DOWN or
+                        (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    listOf(cx - 60f to cy, cx + 60f to cy), t0,
+                )
+                for (i in 1..10) {
+                    val spread = 60f + i * 30f
+                    sendTouch(
+                        android.view.MotionEvent.ACTION_MOVE,
+                        listOf(cx - spread to cy, cx + spread to cy), t0,
+                    )
+                    Thread.sleep(30)
+                }
+                sendTouch(
+                    android.view.MotionEvent.ACTION_POINTER_UP or
+                        (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    listOf(cx - 360f to cy, cx + 360f to cy), t0,
+                )
+                sendTouch(android.view.MotionEvent.ACTION_UP, listOf(cx - 360f to cy), t0)
+                Thread.sleep(700)
+            }
+            // Pan the drawing up against the header.
+            val t1 = android.os.SystemClock.uptimeMillis()
+            sendTouch(android.view.MotionEvent.ACTION_DOWN, listOf(cx to cy), t1)
+            for (i in 1..10) {
+                sendTouch(
+                    android.view.MotionEvent.ACTION_MOVE,
+                    listOf(cx to (cy - i * 40f)), t1,
+                )
+                Thread.sleep(30)
+            }
+            sendTouch(android.view.MotionEvent.ACTION_UP, listOf(cx to (cy - 400f)), t1)
+            Thread.sleep(900)
+            shot(scenario, "ar-header-clip.png")
+            val bmp = capture(scenario)
+            // Top rows of the header must stay header-navy: no
+            // bright drawing/satellite pixels may cross them.
+            var spill = 0
+            var x = 0
+            while (x < bmp.width) {
+                for (y in 0..10) {
+                    val px = bmp.getPixel(x, y)
+                    val r = android.graphics.Color.red(px)
+                    val g = android.graphics.Color.green(px)
+                    val b = android.graphics.Color.blue(px)
+                    if (r > 70 || g > 110 || b > 150) spill++
+                }
+                x += 3
+            }
+            assertTrue(
+                "drawing painted over header (spill pixels=$spill)",
+                spill == 0,
+            )
+            // And the canvas below must still show the drawing.
+            var canvasBright = 0
+            x = 0
+            while (x < bmp.width) {
+                var y = bmp.height / 4
+                while (y < bmp.height * 3 / 4) {
+                    val px = bmp.getPixel(x, y)
+                    if (android.graphics.Color.red(px) > 120 &&
+                        android.graphics.Color.green(px) > 120
+                    ) canvasBright++
+                    y += 4
+                }
+                x += 4
+            }
+            assertTrue(
+                "canvas blank after zoom/pan (bright=$canvasBright)",
+                canvasBright > 20,
+            )
+        }
+    }
+
+    @Test
+    fun satelliteOpacitySliderInTools() {
+        // v0.2.1 request: satellite opacity slider mirroring the
+        // drawing-opacity one, persisted, applied live.
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            repeat(6) {
+                if (device.findObject(By.desc("قمر صناعي ✓")) == null) {
+                    device.findObject(By.desc("قمر صناعي"))?.click()
+                    device.wait(Until.hasObject(By.desc("قمر صناعي ✓")), 2_000)
+                }
+            }
+            assertTrue(
+                "satellite did not turn on",
+                device.findObject(By.desc("قمر صناعي ✓")) != null,
+            )
+            var toolsOpen = false
+            repeat(6) {
+                if (!toolsOpen) {
+                    if (device.findObject(By.text("وضع اللمس")) == null) {
+                        device.findObject(By.desc("الأدوات"))?.click()
+                    }
+                    toolsOpen = device.wait(
+                        Until.hasObject(By.text("وضع اللمس")), 3_000,
+                    )
+                }
+            }
+            assertTrue("tools panel did not open", toolsOpen)
+            var slider = device.findObject(By.desc("شفافية القمر الصناعي"))
+            repeat(12) {
+                if (slider == null) {
+                    device.swipe(
+                        device.displayWidth / 3, device.displayHeight * 3 / 4,
+                        device.displayWidth / 3, device.displayHeight / 3, 20,
+                    )
+                    Thread.sleep(500)
+                    slider = device.findObject(By.desc("شفافية القمر الصناعي"))
+                }
+            }
+            shot(scenario, "ar-satellite-opacity.png")
+            assertTrue("satellite opacity slider missing", slider != null)
+            assertTrue(
+                "drawing opacity slider missing",
+                device.findObject(By.desc("شفافية اللوحة")) != null ||
+                    device.findObject(By.text("شفافية اللوحة")) != null,
+            )
         }
     }
 }

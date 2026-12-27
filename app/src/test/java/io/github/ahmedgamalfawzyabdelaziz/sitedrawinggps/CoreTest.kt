@@ -116,32 +116,32 @@ class CoreTest {
         val d = DxfParser.parse(sampleDxf())
         assertEquals(6, d.insUnits)
         assertEquals(
-            listOf("BUILDINGS", "NOTES", "ROADS"),
+            listOf("NOTES", "PLOTS", "ROADS"),
             d.layers.map { it.name }.sorted(),
         )
-        val building = d.entities.first { it.layer == "BUILDINGS" }
+        val building = d.entities.first { it.layer == "PLOTS" }
         assertEquals("polyline", building.type)
         assertTrue(building.closed)
         assertEquals(
-            listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(100.0, 50.0), Pt(0.0, 50.0)),
+            listOf(Pt(2.0, 2.0), Pt(36.0, 2.0), Pt(36.0, 30.0), Pt(2.0, 30.0)),
             building.points,
         )
-        assertEquals(5000.0, Measure.polygonArea(building.points), 1e-9)
-        assertEquals(100.0, Measure.distance(building.points[0], building.points[1]), 1e-9)
+        assertEquals(952.0, Measure.polygonArea(building.points), 1e-9)
+        assertEquals(34.0, Measure.distance(building.points[0], building.points[1]), 1e-9)
     }
 
     @Test
     fun circleArcInsertTextBounds() {
         val d = DxfParser.parse(sampleDxf())
         val circle = d.entities.first { it.type == "circle" }
-        assertEquals(Pt(150.0, 25.0), circle.center)
-        assertEquals(15.0, circle.radius, 1e-9)
+        assertEquals(Pt(232.0, 150.0), circle.center)
+        assertEquals(13.0, circle.radius, 1e-9)
         assertEquals(1, d.stats.insertsExpanded)
-        assertTrue(d.entities.any { it.text == "Sample building 100x50" })
-        assertEquals(-20.0, d.bounds!!.minX, 1e-9)
-        assertEquals(170.0, d.bounds!!.maxX, 1e-9)
-        assertEquals(-10.0, d.bounds!!.minY, 1e-9)
-        assertEquals(60.0, d.bounds!!.maxY, 1e-9)
+        assertTrue(d.entities.any { it.text == "Synthetic sample layout" })
+        assertEquals(-14.0, d.bounds!!.minX, 1e-9)
+        assertEquals(254.0, d.bounds!!.maxX, 1e-9)
+        assertEquals(-14.0, d.bounds!!.minY, 1e-9)
+        assertEquals(174.0, d.bounds!!.maxY, 1e-9)
     }
 
     @Test
