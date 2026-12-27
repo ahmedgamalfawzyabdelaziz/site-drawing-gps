@@ -1199,6 +1199,10 @@ class AppSmokeTest {
         // zoomed. Compose drawing is not clipped to layout
         // bounds by default; the viewer must clip explicitly.
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.executeShellCommand(
+            "cmd locale set-app-locales " +
+                "io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps --locales ar-EG",
+        )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
             openSample(device)
@@ -1290,18 +1294,43 @@ class AppSmokeTest {
         // v0.2.1 request: satellite opacity slider mirroring the
         // drawing-opacity one, persisted, applied live.
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val diag = File(context.filesDir, "diagnostics.txt")
+        device.executeShellCommand(
+            "cmd locale set-app-locales " +
+                "io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps --locales ar-EG",
+        )
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
             openSample(device)
+            diag.delete()
+            // Coordinate tap + diagnostics log as ground truth,
+            // same de-flaked pattern as satelliteChipToggles:
+            // node clicks on the rail intermittently miss.
+            val chip = device.findObject(By.desc("قمر صناعي"))
+            assertTrue("satellite rail item missing", chip != null)
+            val chipX = chip.visibleBounds.centerX()
+            val chipY = chip.visibleBounds.centerY()
+            var turnedOn = false
             repeat(6) {
-                if (device.findObject(By.desc("قمر صناعي ✓")) == null) {
-                    device.findObject(By.desc("قمر صناعي"))?.click()
-                    device.wait(Until.hasObject(By.desc("قمر صناعي ✓")), 2_000)
+                if (!turnedOn) {
+                    if (diag.exists() &&
+                        diag.readText().contains("satellite: on=true")
+                    ) {
+                        turnedOn = true
+                    } else {
+                        device.click(chipX, chipY)
+                        turnedOn = device.wait(
+                            Until.hasObject(By.desc("قمر صناعي ✓")), 3_000,
+                        ) || (diag.exists() &&
+                            diag.readText().contains("satellite: on=true"))
+                    }
                 }
             }
             assertTrue(
-                "satellite did not turn on",
-                device.findObject(By.desc("قمر صناعي ✓")) != null,
+                "satellite did not turn on; log=" +
+                    if (diag.exists()) diag.readText() else "",
+                turnedOn,
             )
             var toolsOpen = false
             repeat(6) {
