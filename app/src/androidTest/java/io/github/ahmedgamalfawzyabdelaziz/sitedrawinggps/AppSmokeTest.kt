@@ -1403,6 +1403,34 @@ class AppSmokeTest {
                 }
             }
             assertTrue("tools panel did not open", toolsOpen)
+            // Ensure satellite is really on via its Tools
+            // checkbox (sliders only compose when it is on);
+            // rail taps alone proved flaky ground truth.
+            var satLabel = device.findObject(By.textContains("قمر صناعي (يحتاج"))
+            repeat(20) {
+                if (satLabel == null) {
+                    device.swipe(
+                        device.displayWidth / 3, device.displayHeight * 62 / 100,
+                        device.displayWidth / 3, device.displayHeight * 42 / 100, 20,
+                    )
+                    Thread.sleep(400)
+                    satLabel = device.findObject(
+                        By.textContains("قمر صناعي (يحتاج"),
+                    )
+                }
+            }
+            assertTrue("satellite checkbox label missing", satLabel != null)
+            val satBox = device.findObjects(By.checkable(true))
+                .minByOrNull {
+                    kotlin.math.abs(
+                        it.visibleBounds.centerY() -
+                            satLabel!!.visibleBounds.centerY(),
+                    )
+                }
+            if (satBox != null && !satBox.isChecked) {
+                satBox.click()
+                Thread.sleep(800)
+            }
             var slider = device.findObject(By.text("شفافية القمر الصناعي"))
             // Tools panel grew (updates section): scroll in small
             // steps and check after each — big swipes overshoot
