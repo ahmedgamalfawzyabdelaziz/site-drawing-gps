@@ -49,3 +49,5 @@ build/
 !app/src/androidTest/assets/big-synthetic.dwg
 
 !docs/screenshots/*.png
+
+!docs/icon.png

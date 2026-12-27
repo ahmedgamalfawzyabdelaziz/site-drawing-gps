@@ -1,103 +1,158 @@
-<div dir="rtl">
+<div align="center" dir="rtl">
 
-# أنا فين؟ — موقعك بالـGPS على لوحة الأوتوكاد
+<img src="docs/icon.png" width="112" alt="أيقونة أنا فين؟">
 
-تطبيق أندرويد محلي ومجاني ومفتوح المصدر يساعدك تعرف مكانك على لوحة مشروع (أوتوكاد) وانت واقف في الموقع: تفتح اللوحة من ملفات موبايلك جوّه التطبيق — اللوحة تُعالج على الجهاز ولا تُرفع لأي مكان أبدًا — وتدوس «مكاني»، فتظهر نقطة موقعك بالـGPS على اللوحة نفسها، مع دائرة توضح دقة الـGPS، وتتحرك معاك وانت ماشي.
+# أنا فين؟
 
-<p>
-  <img src="docs/screenshots/main-ar.png" width="240" alt="الشاشة الرئيسية">
-  <img src="docs/screenshots/layers-ar.png" width="240" alt="لوحة الطبقات">
-  <img src="docs/screenshots/compass-ar.png" width="240" alt="وضع البوصلة">
-</p>
+**موقعك بالـGPS على لوحة الأوتوكاد نفسها — تطبيق أندرويد محلي، مجاني ومفتوح المصدر، واللوحة لا تُرفع لأي مكان أبدًا.**
 
-اللقطات من محاكي ولوحة عينة اصطناعية، مش من مشروع حقيقي.
+[![CI](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/actions/workflows/release.yml/badge.svg)](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/actions/workflows/release.yml)
+[![أحدث إصدار](https://img.shields.io/github/v/release/ahmedgamalfawzyabdelaziz/site-drawing-gps)](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/releases/latest)
+[![الترخيص: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![أندرويد 8+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](#التثبيت)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)](#للمطوّرين)
 
-## التثبيت والتحديث
-
-- نزّل أحدث ملف APK من صفحة [Releases](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/releases) وثبّته (أندرويد 8 أو أحدث). التثبيت من خارج المتجر هيطلب سماح بالتثبيت من المتصفح أو مدير الملفات مرة واحدة.
-- كل إصدار معاه ملف `.sha256` للتحقق من بصمة الملف قبل التثبيت.
-- التطبيق بيتحقق من التحديثات عند الفتح ويعرض شريط جوه التطبيق لو في نسخة أحدث، وبيتحقق إجباريًا من بصمة SHA-256 ومن تطابق شهادة التوقيع قبل التثبيت. التثبيت فوق النسخة القديمة بيحافظ على المعايرة والإعدادات.
-- إذن الموقع الدقيق مطلوب عشان نقطة الـGPS؛ بيتطلب مرة واحدة بس.
+**العربية** · [English](README.en.md) · [الإصدارات](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/releases) · [سجل التغييرات](CHANGELOG.md)
 
 </div>
 
-A local Android app that shows where you are on a project (AutoCAD) drawing while you are on site: open the drawing from your phone files inside the app — it is processed on-device and never uploaded — tap "Locate me", and your GPS position appears on the drawing itself, with an accuracy circle, moving as you walk.
+<div dir="rtl">
 
-## الفكرة — How it works
+## للمطوّرين
 
-اللوحة لوحدها غالبًا مش مربوطة بالـGPS؛ إحداثياتها داخل المشروع. فبنربطها بالأرض مرة واحدة بالمعايرة:
+تطبيق أندرويد بوحدة واحدة، عربي RTL أولًا، بلا مكتبات خرائط ولا
+إطار حقن تبعيات. كل المعالجة على الجهاز: قراءة اللوحة وتحويلها
+وعرضها ومعايرتها وتحديد الموقع، والشبكة اختيارية للقمر الصناعي
+وفحص التحديثات فقط.
 
-1. افتح اللوحة DWG أو DXF أو PDF أو صورة (PNG/JPG/WebP) من منتقي ملفات الجهاز. الـDWG يتحول داخل التطبيق نفسه بمحرك LibreDWG المدمج، من غير إنترنت؛ لو فشل، صدّره DXF من الأوتوكاد بـ`SAVEAS`.
-2. عايرها بـ3 نقط معروفة: تقف عند كل نقطة وتسجل موقعك بالـGPS، أو تكتب إحداثياتها من خرائط جوجل. الأداة تحسب اتجاه الشمال ومقياس الرسم والتحويل بين GPS واللوحة.
-3. لو اللوحة مرسومة أصلًا على إحداثيات مساحية حقيقية (زي شبكة محلية مربوطة بنظام إحداثيات معروف)، المعايرة ممكن تُشتق من نظام الإحداثيات نفسه، ونقطة تحقق واحدة معروفة على الأرض تكفي للتأكد من الانطباق.
-4. بعد كده زر «حدّد مكاني» يعرض نقطتك على اللوحة، مع مطابقة بصرية بطبقة قمر صناعي وزر يفتح نفس الإحداثي في Google Maps.
+| المكوّن | التفاصيل |
+|---|---|
+| اللغة والواجهة | Kotlin 2.0 + Jetpack Compose (Material 3)، واجهة عربية RTL أولًا |
+| المنصة | Android 8.0+ ‏(API 26)، الهدف API 35، تجميع SDK 35، JDK 17 |
+| قراءة اللوحات | محلل DXF مكتوب خصيصًا (طبقات/بلوكات/نصوص/أقواس)، DWG بمحرك LibreDWG ‏(WASM مدمج في APK، يعمل محليًا بلا شبكة)، PDF بأول صفحة، وصور PNG/JPG/WebP |
+| الإحداثيات | معايرة أفينية بـ3 نقط، أو ربط بشبكة الحزام الأحمر المصري EPSG:22992 مع تحويل datum رسمي (Egypt 1907 ↔ WGS 84) مختبر ضد PROJ |
+| الموقع | `LocationManager` المنصّي بلا Play Services، نقطة حية + دائرة دقة + تتبع |
+| العرض | Canvas بتحريك/زوم لمسي وقصّ حسب الشاشة وتجميع مستويات تفاصيل، قياس والتقاط أركان/مراكز |
+| القمر الصناعي | بلاطات Esri World Imagery اختيارية، كاش على الجهاز للصور المشاهدة فقط (حتى 200 ميجا) |
+| التحديث | فحص إصدارات GitHub عند الفتح، تحقق إجباري SHA-256 + مطابقة شهادة التوقيع، بلا أي توكن مدمج |
+| الاختبارات | اختبارات وحدة مرتين + بوابة محاكي Android 16 (واجهة، إيماءات، GPS محقون، بوصلة، قمر) قبل أي إصدار |
 
-The drawing alone is usually not tied to GPS; its coordinates are local to the project. So it is georeferenced once, by calibration:
+### البناء والاختبار
 
-1. Open a DWG, DXF, PDF, or image (PNG/JPG/WebP) drawing from the device file picker. DWG is converted inside the app by the bundled LibreDWG engine, with no internet; if that fails, export DXF from AutoCAD with `SAVEAS`.
-2. Calibrate with 3 known points: stand at each point and record your GPS position, or type its coordinates from Google Maps. The tool computes north direction, drawing scale, and the GPS-to-drawing transform.
-3. If the drawing is already drawn on real survey coordinates (for example a local grid tied to a known coordinate system), the calibration can be derived from that coordinate system itself, and one known ground check point is enough to confirm the fit.
-4. After that, "Locate me" shows your point on the drawing, with a satellite-layer visual match and a button that opens the same coordinate in Google Maps.
+يحتاج JDK 17 وAndroid SDK 35. أول بناء ينزّل محرك LibreDWG
+المثبّت الإصدار ويتحقق من بصمته SHA-256 قبل تضمينه.
 
-## حدود الدقة — Accuracy limits
+</div>
 
-- دقة GPS الموبايل عادة **3 إلى 10 أمتار** في الأماكن المفتوحة، وأضعف داخل المباني أو جنب مباني عالية.
-- الأداة تعرّفك انت عند أي مبنى أو جزء من الموقع، وهي **مش بديل عن جهاز مساحة أو GPS احترافي RTK**، ولا تُستخدم وحدها في توقيع نقاط الحفر أو الشغل اللي محتاج دقة سنتيمترات.
-- قبل الاعتماد على أي لوحة، اتحقق بنقطة معروفة واحدة على الأقل (ركن مبنى واضح أو مركز دوار)، ونقطتين متباعدتين أحسن للتحقق من الإزاحة والدوران والمقياس معًا.
+<div dir="ltr">
 
-- Phone GPS accuracy is typically **3 to 10 metres** in the open, and weaker indoors or next to tall buildings.
-- The tool tells you which building or part of the site you are at; it is **not a replacement for a total station or RTK GPS**, and must not be used alone for setting out excavation or works that need centimetre accuracy.
-- Before relying on any drawing, verify with at least one known ground point (a clear building corner or roundabout centre); two distant points are better, to check shift, rotation, and scale together.
+```bash
+./gradlew assembleDebug          # debug APK
+./gradlew testDebugUnitTest      # unit tests
+./gradlew connectedDebugAndroidTest   # emulator gate (Android 16)
+./gradlew assembleRelease        # signed only with your own keystore env vars
+```
 
-## الخصوصية — Privacy
+</div>
+
+<div dir="rtl">
+
+تفاصيل المعمارية في [docs/architecture.md](docs/architecture.md)،
+وتقييم المكتبات والتراخيص في [docs/libraries.md](docs/libraries.md)،
+وملاحظات كل إصدار في [docs/releases](docs/releases).
+
+### المساهمة
+
+المساهمات مرحب بها: تغييرات صغيرة ومركزة، واختبار لأي منطق غير
+بسيط. لا ترفع أبدًا لوحات حقيقية أو إحداثيات أو مفاتيح توقيع أو
+لقطات ببيانات مشروع حقيقي — العينات الاصطناعية فقط.
+
+## لقطات من التطبيق
+
+شاشات حقيقية من التطبيق على محاكي، بلوحة عينة اصطناعية — مش من
+مشروع حقيقي.
+
+<p align="center" dir="rtl">
+  <img src="docs/screenshots/main-ar.png" width="24%" alt="اللوحة الاصطناعية في العارض الهندسي الغامق مع الشريط الجانبي">
+  <img src="docs/screenshots/layers-ar.png" width="24%" alt="لوحة الطبقات مع البحث ومفاتيح التشغيل والإطفاء">
+  <img src="docs/screenshots/compass-ar.png" width="24%" alt="وضع البوصلة مع مؤشر الشمال">
+</p>
+
+## عن التطبيق
+
+«أنا فين؟» يساعدك تعرف مكانك على لوحة مشروع (أوتوكاد) وانت واقف
+في الموقع: تفتح اللوحة من ملفات موبايلك جوّه التطبيق، وتربطها
+بالأرض مرة واحدة، وبعدها زر «مكاني» يعرض نقطة موقعك بالـGPS على
+اللوحة نفسها مع دائرة توضح الدقة، وتتحرك معاك وانت ماشي.
+
+### التثبيت
+
+1. نزّل أحدث ملف APK من صفحة
+   [Releases](https://github.com/ahmedgamalfawzyabdelaziz/site-drawing-gps/releases/latest)
+   وثبّته (أندرويد 8 أو أحدث). التثبيت من خارج المتجر هيطلب
+   السماح بالتثبيت من المتصفح أو مدير الملفات مرة واحدة.
+2. كل إصدار معاه ملف `.sha256` للتحقق من بصمة الملف قبل التثبيت.
+3. من v0.2.0 وطالع، التطبيق بيتحقق من التحديثات عند الفتح ويعرض
+   شريط جوه التطبيق لو في نسخة أحدث، وبيتحقق إجباريًا من بصمة
+   SHA-256 ومن تطابق شهادة التوقيع قبل التثبيت. التثبيت فوق
+   النسخة القديمة بيحافظ على المعايرة والإعدادات.
+4. إذن الموقع الدقيق مطلوب عشان نقطة الـGPS، وبيتطلب مرة واحدة بس.
+
+### إزاي بيشتغل
+
+اللوحة لوحدها غالبًا مش مربوطة بالـGPS؛ إحداثياتها داخل المشروع.
+فبنربطها بالأرض مرة واحدة:
+
+1. افتح اللوحة DWG أو DXF أو PDF أو صورة من منتقي ملفات الجهاز.
+   الـDWG يتحول داخل التطبيق نفسه بمحرك LibreDWG المدمج، من غير
+   إنترنت؛ لو فشل، صدّره DXF من الأوتوكاد بـ`SAVEAS`.
+2. عايرها بـ3 نقط معروفة: تقف عند كل نقطة وتسجل موقعك بالـGPS،
+   أو تكتب إحداثياتها. الأداة تحسب اتجاه الشمال ومقياس الرسم
+   والتحويل بين GPS واللوحة.
+3. لو اللوحة مرسومة أصلًا على إحداثيات مساحية حقيقية (زي شبكة
+   الحزام الأحمر المصري)، الربط ممكن يُشتق من نظام الإحداثيات
+   نفسه، ونقطة تحقق واحدة معروفة على الأرض تكفي للتأكد.
+4. بعد كده «مكاني» يعرض نقطتك على اللوحة، مع مطابقة بصرية
+   اختيارية بطبقة قمر صناعي.
+
+### الإمكانيات
+
+| المجال | اللي بتاخده |
+|---|---|
+| عارض لوحات | تحريك/زوم باللمس، طبقات تشغيل/إطفاء وبحث، نصوص وبلوكات، ملاءمة للشاشة |
+| قياس واستخراج | مسافة ومساحة مع التقاط أركان ومراكز، قراءة إحداثيات أي نقطة (لوحة + حزام أحمر + خط عرض/طول)، استخراج نقط وتصدير CSV |
+| GPS حي | موقع حي فقط (مش آخر موقع معروف)، الدقة وعمر التحديث ظاهرين دايمًا، تتبع أثناء المشي، سهم اتجاه لو موقعك بره الشاشة أو بره حدود اللوحة |
+| بوصلة | وضع اختياري يلف اللوحة والقمر ونقطة GPS مع اتجاه الهاتف، والافتراضي شمال ثابت؛ دوسة على مؤشر الشمال ترجع للثابت |
+| قمر صناعي | طبقة Esri اختيارية بمنزلق شفافية؛ تحتاج إنترنت أول مرة تشوف حتة، والصور المشاهدة بتتحفظ على الجهاز (حتى 200 ميجا، الأقدم يتمسح تلقائيًا) فتتفتح بعد كده من غير نت. تنزيل منطقة كاملة مقدمًا مش متاح، لأن شروط مزوّد الصور بتمنع حصد البلاطات |
+| ربط ومعايرة | معايرة 3 نقط أو ربط حزام أحمر EPSG:22992 بتحويل datum رسمي، ونقطة تحقق ميدانية محفوظة على الجهاز |
+| تحديث تلقائي | فحص عند الفتح وشريط داخلي، تحقق بصمة وتوقيع قبل التثبيت، بلا إشعارات في الخلفية |
+| سجل تشخيص | سجل محلي خفيف (عدادات وحالات، بلا إحداثيات ولا محتوى لوحات) تقدر تشاركه بنفسك لو احتجت دعم |
+
+### حدود الدقة — اقرأها قبل الاعتماد
+
+- دقة GPS الموبايل عادة **3 إلى 10 أمتار** في الأماكن المفتوحة،
+  وأضعف داخل المباني أو جنب مباني عالية.
+- الأداة تعرّفك انت عند أي مبنى أو جزء من الموقع، وهي **مش بديل
+  عن جهاز مساحة (توتال ستيشن) أو GPS احترافي RTK**، ولا تُستخدم
+  وحدها في توقيع نقاط الحفر أو الشغل اللي محتاج دقة سنتيمترات.
+- بوصلة الموبايل بتغلط قرب الحديد والتسليح؛ وضع البوصلة للاتجاه
+  العام بس، مش للتوقيع.
+- قبل الاعتماد على أي لوحة، اتحقق بنقطة معروفة واحدة على الأقل
+  (ركن مبنى واضح مثلًا)، ونقطتين متباعدتين أحسن للتحقق من
+  الإزاحة والدوران والمقياس معًا.
+
+### الخصوصية
 
 اللوحات والمعايرة وموقعك بيفضلوا على جهازك؛ التطبيق لا يرفع
-لوحات ولا يسجل إحداثياتك. الحاجة الوحيدة اللي بتستخدم الإنترنت
-باختيارك: صور القمر الصناعي (المزوّد بيشوف منطقة الصور المطلوبة
-تقريبيًا) وفحص التحديثات من GitHub. مشروع مستقل، مش تابع لأي
-شركة خرائط أو برامج كاد ولا معتمد منها.
+لوحات ولا يسجل إحداثياتك، ولا حسابات ولا تتبع. الحاجة الوحيدة
+اللي بتستخدم الإنترنت باختيارك: صور القمر الصناعي (المزوّد بيشوف
+منطقة الصور المطلوبة تقريبيًا) وفحص التحديثات من GitHub. مشروع
+مستقل، مش تابع لأي شركة خرائط أو برامج كاد ولا معتمد منها.
 
-Drawings, calibration, and your location stay on your device. The
-app never uploads drawings and does not record your coordinates.
-The only network use, both at your choice, is satellite imagery
-(the provider sees the approximate area requested) and the GitHub
-update check. An independent project, not affiliated with or
-endorsed by any mapping or CAD company.
+## الترخيص
 
-## الإمكانيات — Features
+المشروع مرخّص تحت **GPL-3.0-or-later** (انظر [LICENSE](LICENSE)
+و[NOTICE](NOTICE))، لأن محرك قراءة DWG المدمج (LibreDWG) نفسه
+GPL-3.0. المكونات الخارجية تبقى تحت تراخيص أصحابها.
 
-- عارض لوحات: تحريك/زوم باللمس، طبقات تشغيل/إطفاء وبحث، نصوص وبلوكات.
-- قياس مسافة ومساحة مع التقاط أركان ومراكز، وقراءة إحداثيات أي نقطة
-  (لوحة + حزام أحمر + خط عرض/طول)، واستخراج نقاط وتصديرها CSV.
-- GPS حي فقط (مش آخر موقع معروف) مع دقة وعمر تحديث ظاهرين دايمًا،
-  تتبع أثناء المشي، وسهم اتجاه لو موقعك بره الشاشة أو بره حدود
-  اللوحة. وضع بوصلة اختياري يلف اللوحة مع اتجاهك (الافتراضي شمال
-  ثابت؛ بوصلة الموبايل بتغلط قرب الحديد والتسليح).
-- قمر صناعي Esri اختياري بمنزلق شفافية: بيحتاج إنترنت أول مرة
-  تشوف حتة، والصور اللي شفتها بتتحفظ على الجهاز فتتفتح بعد كده
-  من غير نت. وزر يفتح نفس الإحداثي في خرائط خارجية.
-- ربط بمعايرة 3 نقط أو بشبكة الحزام الأحمر المصري EPSG:22992 مع
-  تحويل datum رسمي، ونقطة تحقق ميدانية محفوظة.
-- الملفات تفضل على جهازك؛ لا رفع لأي خادم.
-
-بناء التطبيق: `./gradlew assembleRelease` (يحتاج Android SDK وJDK 17؛ أول بناء ينزّل محرك LibreDWG المثبّت ويتحقق من بصمته). اختبارات الوحدة: `./gradlew testDebugUnitTest`. تقييم المكتبات والتراخيص في
-[docs/libraries.md](docs/libraries.md)، ومراجعة الكود في
-[docs/review-v0.1.0.md](docs/review-v0.1.0.md)، والمعمارية في
-[docs/architecture.md](docs/architecture.md).
-
-An on-site Android app: CAD viewer with layers, measuring
-with snapping, coordinate readout/extraction to CSV, live GPS with
-accuracy circle, optional satellite matching, 3-point calibration or
-Egyptian Red Belt (EPSG:22992) grid tying with official datum shift,
-and field check points. Drawings are opened from device storage and
-never uploaded. Build with `./gradlew assembleRelease` (Android SDK +
-JDK 17; first build downloads the pinned LibreDWG engine and verifies
-its checksum). 
-
-## الترخيص — License
-
-المشروع مرخّص تحت **GPL-3.0-or-later** (انظر [LICENSE](LICENSE) و[NOTICE](NOTICE))، لأن محرك قراءة DWG المدمج (LibreDWG) نفسه GPL-3.0.
-
-Licensed under **GPL-3.0-or-later** (see [LICENSE](LICENSE) and
-[NOTICE](NOTICE)), because the bundled DWG engine (LibreDWG) is
-GPL-3.0.
+</div>
