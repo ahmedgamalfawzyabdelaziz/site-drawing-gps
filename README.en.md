@@ -91,7 +91,7 @@ itself, with an accuracy circle, moving as you walk.
    store asks once to allow installs from your browser or file
    manager.
 2. Every release ships a `.sha256` file to verify the download.
-3. From v0.2.0 onward, the app checks for updates on open and shows
+3. From v0.2.2 onward, the app checks for updates on open/resume and shows
    an in-app banner when a newer version exists, verifying SHA-256
    and the signing certificate before installing. Installing over
    the old version preserves calibration and settings.
@@ -128,7 +128,7 @@ local to the project. So it is tied to the ground once:
 | Compass | Optional heading-up mode rotating drawing, satellite, and GPS point with the phone; north-up is the default, tap the north indicator to return |
 | Satellite | Optional Esri layer with an opacity slider; needs internet the first time you view an area, viewed imagery is cached on-device (up to 200 MB, oldest evicted) and then opens offline. Bulk pre-downloading an area is not available, because the imagery provider's terms prohibit tile harvesting |
 | Tying & calibration | 3-point calibration or Red Belt EPSG:22992 tying with the official datum shift, plus a saved field check point |
-| Auto-update | Check on open with an in-app banner, hash and signature verification before install, no background notifications |
+| Auto-update | Check on open/resume with an in-app banner and a manual Tools button, hash and signature verification before install, no background notifications |
 | Diagnostics | Lightweight local log (counters and states, no coordinates or drawing content) you can share yourself if you need support |
 
 ### Accuracy limits — read before relying on it

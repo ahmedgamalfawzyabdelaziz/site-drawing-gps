@@ -1290,6 +1290,65 @@ class AppSmokeTest {
     }
 
     @Test
+    fun manualUpdateCheckInToolsShowsOutcome() {
+        // v0.2.2: «تحقق من التحديثات» lives in Tools (the
+        // settings home) and a manual check always shows an
+        // outcome — checking / up-to-date / available / failed
+        // with a reason — never silence. CI network may or may
+        // not reach GitHub; either outcome must be visible.
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        device.executeShellCommand(
+            "cmd locale set-app-locales " +
+                "io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps --locales ar-EG",
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            var toolsOpen = false
+            repeat(6) {
+                if (!toolsOpen) {
+                    if (device.findObject(By.text("وضع اللمس")) == null) {
+                        device.findObject(By.desc("الأدوات"))?.click()
+                    }
+                    toolsOpen = device.wait(
+                        Until.hasObject(By.text("وضع اللمس")), 3_000,
+                    )
+                }
+            }
+            assertTrue("tools panel did not open", toolsOpen)
+            assertTrue(
+                "updates section missing",
+                device.wait(Until.hasObject(By.text("التحديثات")), 5_000),
+            )
+            assertTrue(
+                "current version missing",
+                device.findObject(By.textContains("النسخة الحالية")) != null,
+            )
+            val check = device.findObject(By.text("تحقق من التحديثات"))
+            assertTrue("manual update check button missing", check != null)
+            shot(scenario, "ar-tools-updates.png")
+            check.click()
+            val outcomes = listOf(
+                "جاري التحقق من التحديثات",
+                "أنت على أحدث نسخة",
+                "في تحديث جديد",
+                "تعذر التحقق من التحديثات",
+            )
+            var seen: String? = null
+            val deadline = System.currentTimeMillis() + 30_000
+            while (System.currentTimeMillis() < deadline && seen == null) {
+                seen = outcomes.firstOrNull {
+                    device.findObject(By.textContains(it)) != null
+                }
+                if (seen == null) Thread.sleep(500)
+            }
+            shot(scenario, "ar-tools-updates-result.png")
+            assertTrue(
+                "manual check showed no outcome state", seen != null,
+            )
+        }
+    }
+
+    @Test
     fun satelliteOpacitySliderInTools() {
         // v0.2.1 request: satellite opacity slider mirroring the
         // drawing-opacity one, persisted, applied live.

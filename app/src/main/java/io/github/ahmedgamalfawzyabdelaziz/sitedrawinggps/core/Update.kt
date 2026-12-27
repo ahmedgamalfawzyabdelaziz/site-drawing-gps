@@ -4,13 +4,14 @@ import java.security.MessageDigest
 
 /**
  * In-app update check against GitHub Releases (modelled on
- * AG-Guard): no token embedded, check on app open only, in-app
+ * AG-Guard): no token embedded, automatic check on open/resume
+ * (throttled) plus a manual check button in Tools, in-app
  * banner only. Download is verified by mandatory SHA-256 (from
  * the release's .sha256 asset) AND signing-certificate match
  * with the installed app before any install prompt. Pure logic
  * here is unit-tested with fixtures; network/install live in
- * the UI layer. While the repo is private the check fails
- * quietly (404) with no user-facing error.
+ * the UI layer. Automatic failures stay quiet (log only);
+ * a manual check always reports its outcome to the user.
  */
 data class ReleaseInfo(
     val version: String,
@@ -44,9 +45,17 @@ fun parseReleaseJson(json: String): ReleaseInfo? {
         .find(json)?.groupValues?.get(1) ?: return null
     val version = tag.removePrefix("v")
     if (version.isBlank()) return null
-    // Each asset object carries name + browser_download_url.
+    // Each asset object carries name + browser_download_url, but
+    // the real GitHub payload nests an "uploader" object (braces
+    // and all) between the two, so the gap must be allowed to
+    // cross nested objects. Restricting the name to .apk /
+    // .apk.sha256 keeps the lazy gap anchored to the right asset:
+    // the first download URL after an asset's name is its own.
+    // (v0.2.0/v0.2.1 used [^{}]*? here, which never matched the
+    // real payload, so the banner silently never appeared.)
     val assetPattern = Regex(
-        """"name"\s*:\s*"([^"]+)"[^{}]*?"browser_download_url"\s*:\s*"([^"]+)"""",
+        """"name"\s*:\s*"([^"]+\.apk(?:\.sha256)?)"[\s\S]*?""" +
+            """"browser_download_url"\s*:\s*"([^"]+)"""",
     )
     var apkUrl: String? = null
     var shaUrl: String? = null
@@ -61,6 +70,66 @@ fun parseReleaseJson(json: String): ReleaseInfo? {
     val apk = apkUrl ?: return null
     return ReleaseInfo(version, apk, shaUrl)
 }
+
+enum class UpdateCheckOutcome { AVAILABLE, UP_TO_DATE, FAILED }
+
+/**
+ * Outcome of one update check. [code] is a stable machine code
+ * for the diagnostics log ("available", "up-to-date",
+ * "http-403", "network-UnknownHostException", "parse-failed");
+ * [info] is set whenever a release was parsed, newer or not.
+ */
+data class UpdateCheckResult(
+    val outcome: UpdateCheckOutcome,
+    val code: String,
+    val info: ReleaseInfo? = null,
+)
+
+/** Classify a finished check; never throws, never silent. */
+fun evaluateUpdateCheck(
+    httpCode: Int?,
+    body: String?,
+    currentVersion: String,
+    errorName: String? = null,
+): UpdateCheckResult {
+    if (errorName != null) {
+        return UpdateCheckResult(
+            UpdateCheckOutcome.FAILED, "network-$errorName",
+        )
+    }
+    if (httpCode != 200) {
+        return UpdateCheckResult(
+            UpdateCheckOutcome.FAILED, "http-${httpCode ?: "none"}",
+        )
+    }
+    val info = body?.let { parseReleaseJson(it) }
+        ?: return UpdateCheckResult(UpdateCheckOutcome.FAILED, "parse-failed")
+    return if (isNewerVersion(info.version, currentVersion)) {
+        UpdateCheckResult(UpdateCheckOutcome.AVAILABLE, "available", info)
+    } else {
+        UpdateCheckResult(UpdateCheckOutcome.UP_TO_DATE, "up-to-date", info)
+    }
+}
+
+/** Plain-Arabic reason for a failed check code, for the user. */
+fun updateCheckFailureReason(code: String): String = when {
+    code == "http-403" || code == "http-429" ->
+        "GitHub حدّد عدد الطلبات مؤقتًا"
+    code.startsWith("http-") -> "GitHub رد بخطأ (${code.removePrefix("http-")})"
+    code == "parse-failed" -> "رد GitHub مش مفهوم"
+    code.startsWith("network-") -> "مفيش اتصال بـGitHub، اتأكد من الإنترنت"
+    else -> "حصلت مشكلة غير متوقعة"
+}
+
+const val AUTO_UPDATE_CHECK_INTERVAL_MS = 30L * 60 * 1000
+
+/** Automatic checks at most once per interval; manual always. */
+fun shouldAutoCheckUpdates(
+    lastCheckMs: Long,
+    nowMs: Long,
+    intervalMs: Long = AUTO_UPDATE_CHECK_INTERVAL_MS,
+): Boolean =
+    lastCheckMs <= 0L || nowMs - lastCheckMs >= intervalMs
 
 /** Parse a sha256sum file body: "<hex>  <filename>". */
 fun parseSha256File(body: String): String? {

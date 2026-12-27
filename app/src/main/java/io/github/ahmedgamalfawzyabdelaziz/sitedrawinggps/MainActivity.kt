@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,8 +114,10 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ReleaseInfo
-import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
-import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.UpdateCheckOutcome
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.evaluateUpdateCheck
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldAutoCheckUpdates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.updateCheckFailureReason
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
@@ -136,6 +139,7 @@ import kotlin.math.pow
 import kotlin.math.tan
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.launch
 
 private const val MAX_FILE_BYTES = 64L * 1024 * 1024
 
@@ -531,55 +535,124 @@ private fun App() {
     }
 
     // In-app updater (AG-Guard model): check GitHub Releases on
-    // open, banner only, no token, no background notification.
-    // While the repo is private this fails quietly (404) — log
-    // only, no error shown to the user.
+    // open and on resume (automatic, throttled to 30 min), plus
+    // a manual «تحقق من التحديثات» button in Tools. Banner only,
+    // no token, no background notification. Automatic failures
+    // are log-only; a manual check always shows its outcome —
+    // v0.2.0/v0.2.1 failed silently (parser never matched the
+    // real GitHub payload) and the user had no button to ask.
     var updateInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
     var updateDismissed by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<String?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val current = try {
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateCheckMessage by remember { mutableStateOf<String?>(null) }
+    val currentVersion = remember {
+        try {
             context.packageManager
                 .getPackageInfo(context.packageName, 0).versionName
         } catch (_: Exception) {
             null
-        } ?: return@LaunchedEffect
-        val info = kotlinx.coroutines.withContext(
-            kotlinx.coroutines.Dispatchers.IO,
-        ) {
-            try {
-                val conn = URL(
-                    "https://api.github.com/repos/" +
-                        "ahmedgamalfawzyabdelaziz/site-drawing-gps" +
-                        "/releases/latest",
-                ).openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                conn.setRequestProperty("Accept", "application/vnd.github+json")
-                conn.setRequestProperty("User-Agent", "site-drawing-gps")
-                if (conn.responseCode != 200) {
-                    DiagLog.log(
-                        context,
-                        "update: check http=${conn.responseCode}",
-                    )
-                    null
-                } else {
-                    val body = conn.inputStream.use {
-                        it.readBytes().toString(Charsets.UTF_8)
-                    }
-                    parseReleaseJson(body)
-                }
-            } catch (e: Exception) {
-                DiagLog.log(context, "update: check failed ${e.javaClass.simpleName}")
-                null
-            }
-        }
-        if (info != null && isNewerVersion(info.version, current)) {
-            updateInfo = info
-            DiagLog.log(context, "update: available v${info.version}")
         }
     }
+    val lastUpdateCheckMs = remember { longArrayOf(0L) }
+    val updateCheckInFlight = remember { booleanArrayOf(false) }
+    val updateScope = rememberCoroutineScope()
+
+    fun checkForUpdates(manual: Boolean) {
+        val current = currentVersion ?: run {
+            if (manual) {
+                updateCheckMessage =
+                    "تعذر التحقق من التحديثات: رقم نسخة التطبيق مش معروف. جرّب تاني"
+            }
+            return
+        }
+        if (updateCheckInFlight[0]) return
+        val now = System.currentTimeMillis()
+        if (!manual &&
+            !shouldAutoCheckUpdates(lastUpdateCheckMs[0], now)
+        ) {
+            return
+        }
+        lastUpdateCheckMs[0] = now
+        updateCheckInFlight[0] = true
+        updateChecking = true
+        DiagLog.log(
+            context,
+            "update: check start manual=$manual current=v$current",
+        )
+        if (manual) updateCheckMessage = "جاري التحقق من التحديثات…"
+        updateScope.launch {
+            var httpCode: Int? = null
+            var body: String? = null
+            var errorName: String? = null
+            kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO,
+            ) {
+                try {
+                    val conn = URL(
+                        "https://api.github.com/repos/" +
+                            "ahmedgamalfawzyabdelaziz/site-drawing-gps" +
+                            "/releases/latest",
+                    ).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 8000
+                    conn.readTimeout = 8000
+                    conn.setRequestProperty(
+                        "Accept", "application/vnd.github+json",
+                    )
+                    conn.setRequestProperty("User-Agent", "site-drawing-gps")
+                    httpCode = conn.responseCode
+                    if (httpCode == 200) {
+                        body = conn.inputStream.use {
+                            it.readBytes().toString(Charsets.UTF_8)
+                        }
+                    }
+                } catch (e: Exception) {
+                    errorName = e.javaClass.simpleName
+                }
+            }
+            val result = evaluateUpdateCheck(
+                httpCode, body, current, errorName,
+            )
+            DiagLog.log(
+                context,
+                "update: check manual=$manual result=${result.code} " +
+                    "http=${httpCode ?: "none"} current=v$current " +
+                    "latest=${result.info?.let { "v" + it.version } ?: "none"}",
+            )
+            when (result.outcome) {
+                UpdateCheckOutcome.AVAILABLE -> {
+                    val info = result.info!!
+                    if (updateInfo?.version != info.version) {
+                        updateDismissed = false
+                    }
+                    updateInfo = info
+                    if (manual) {
+                        updateCheckMessage =
+                            "في تحديث جديد: v${info.version} — " +
+                                "دوس «نزّل وثبّت»"
+                    }
+                }
+                UpdateCheckOutcome.UP_TO_DATE -> {
+                    if (manual) {
+                        updateCheckMessage =
+                            "أنت على أحدث نسخة: v$current"
+                    }
+                }
+                UpdateCheckOutcome.FAILED -> {
+                    if (manual) {
+                        updateCheckMessage =
+                            "تعذر التحقق من التحديثات: " +
+                                updateCheckFailureReason(result.code) +
+                                ". جرّب تاني"
+                    }
+                }
+            }
+            updateCheckInFlight[0] = false
+            updateChecking = false
+        }
+    }
+    LaunchedEffect(Unit) { checkForUpdates(manual = false) }
 
     fun signerDigests(
         packageInfo: android.content.pm.PackageInfo,
@@ -1219,6 +1292,11 @@ private fun App() {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    // Recheck updates on return to foreground too
+                    // (throttled inside), not only cold start: the
+                    // process may have been alive since before a
+                    // release was published.
+                    checkForUpdates(manual = false)
                     // Every open/return: drop any old point and request a
                     // fresh live fix when permission is already granted.
                     location = null
@@ -2437,6 +2515,41 @@ private fun App() {
                             showTools = false
                             showLayers = true
                         }
+                    }
+                    // Updates live here (the app's settings home):
+                    // manual check with a visible outcome, never
+                    // silent, plus install when one is available.
+                    Text("التحديثات", fontWeight = FontWeight.Bold)
+                    Text(
+                        "النسخة الحالية: v${currentVersion ?: "?"}",
+                        fontSize = 13.sp, color = Muted,
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip(
+                            if (updateChecking) {
+                                "جاري التحقق…"
+                            } else {
+                                "تحقق من التحديثات"
+                            },
+                            enabled = !updateChecking && !updateBusy,
+                        ) { checkForUpdates(manual = true) }
+                        if (updateInfo != null) {
+                            Chip(
+                                if (updateBusy) "جاري…" else "نزّل وثبّت",
+                                selected = true,
+                                enabled = !updateBusy,
+                            ) { downloadUpdate() }
+                        }
+                    }
+                    updateCheckMessage?.let { msg ->
+                        Text(msg, fontSize = 13.sp)
+                    }
+                    updateState?.let { st ->
+                        Text(st, fontSize = 13.sp, color = Muted)
                     }
                     Text("وضع اللمس", fontWeight = FontWeight.Bold)
                     FlowRow(

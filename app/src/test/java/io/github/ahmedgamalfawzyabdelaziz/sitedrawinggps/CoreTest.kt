@@ -29,6 +29,10 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.UpdateCheckOutcome
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.evaluateUpdateCheck
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldAutoCheckUpdates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.updateCheckFailureReason
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -531,11 +535,25 @@ class CoreTest {
         assertTrue(!isNewerVersion("0.2.0", "0.2.0"))
         assertTrue(!isNewerVersion("0.1.9", "0.2.0"))
         assertEquals(0, compareVersions("v0.2.0", "0.2.0"))
+        // Real GitHub shape: each asset nests an "uploader"
+        // object between "name" and "browser_download_url".
+        // The v0.2.0 parser forbade braces in that gap, so it
+        // never matched a real payload and no banner appeared.
         val json = """
-            {"tag_name":"v0.3.1","name":"v0.3.1","assets":[
-              {"name":"site-drawing-gps-0.3.1.apk","size":123,
+            {"tag_name":"v0.3.1","name":"v0.3.1",
+             "author":{"login":"someone","id":1,"type":"User"},
+             "assets":[
+              {"url":"https://api.github.com/x/assets/1","id":1,
+               "name":"site-drawing-gps-0.3.1.apk","label":null,
+               "uploader":{"login":"someone","id":1,"type":"User"},
+               "content_type":"application/vnd.android.package-archive",
+               "state":"uploaded","size":123,"download_count":4,
                "browser_download_url":"https://example.invalid/app.apk"},
-              {"name":"site-drawing-gps-0.3.1.apk.sha256","size":90,
+              {"url":"https://api.github.com/x/assets/2","id":2,
+               "name":"site-drawing-gps-0.3.1.apk.sha256","label":null,
+               "uploader":{"login":"someone","id":1,"type":"User"},
+               "content_type":"application/octet-stream",
+               "state":"uploaded","size":90,"download_count":2,
                "browser_download_url":"https://example.invalid/app.apk.sha256"}
             ]}
         """.trimIndent()
@@ -549,6 +567,60 @@ class CoreTest {
         assertNull(parseReleaseJson("{}"))
         assertNull(parseReleaseJson("not json"))
         assertNull(parseReleaseJson("""{"tag_name":"v1.0.0","assets":[]}"""))
+    }
+
+    @Test
+    fun updateCheckOutcomesAndThrottle() {
+        val body = """
+            {"tag_name":"v0.2.1","assets":[
+              {"name":"site-drawing-gps-0.2.1.apk",
+               "uploader":{"login":"someone","id":1},
+               "browser_download_url":"https://example.invalid/a.apk"},
+              {"name":"site-drawing-gps-0.2.1.apk.sha256",
+               "uploader":{"login":"someone","id":1},
+               "browser_download_url":"https://example.invalid/a.apk.sha256"}
+            ]}
+        """.trimIndent()
+        val available = evaluateUpdateCheck(200, body, "0.2.0")
+        assertEquals(UpdateCheckOutcome.AVAILABLE, available.outcome)
+        assertEquals("available", available.code)
+        assertEquals("0.2.1", available.info!!.version)
+        assertEquals(
+            "https://example.invalid/a.apk.sha256",
+            available.info!!.sha256Url,
+        )
+        val current = evaluateUpdateCheck(200, body, "0.2.1")
+        assertEquals(UpdateCheckOutcome.UP_TO_DATE, current.outcome)
+        assertEquals("up-to-date", current.code)
+        // Every failure is a named outcome, never silence.
+        assertEquals(
+            "http-403", evaluateUpdateCheck(403, "{}", "0.2.0").code,
+        )
+        assertEquals(
+            UpdateCheckOutcome.FAILED,
+            evaluateUpdateCheck(404, null, "0.2.0").outcome,
+        )
+        assertEquals(
+            "parse-failed", evaluateUpdateCheck(200, "{}", "0.2.0").code,
+        )
+        assertEquals(
+            "network-UnknownHostException",
+            evaluateUpdateCheck(
+                null, null, "0.2.0", "UnknownHostException",
+            ).code,
+        )
+        assertTrue(updateCheckFailureReason("http-403").isNotBlank())
+        assertTrue(
+            updateCheckFailureReason("network-UnknownHostException")
+                .isNotBlank(),
+        )
+        assertTrue(updateCheckFailureReason("parse-failed").isNotBlank())
+        // Automatic recheck throttle: 30 minutes.
+        val t0 = 1_000_000L
+        assertTrue(shouldAutoCheckUpdates(0L, t0))
+        assertTrue(!shouldAutoCheckUpdates(t0, t0 + 60_000))
+        assertTrue(!shouldAutoCheckUpdates(t0, t0 + 29 * 60_000))
+        assertTrue(shouldAutoCheckUpdates(t0, t0 + 30 * 60_000))
     }
 
     @Test
