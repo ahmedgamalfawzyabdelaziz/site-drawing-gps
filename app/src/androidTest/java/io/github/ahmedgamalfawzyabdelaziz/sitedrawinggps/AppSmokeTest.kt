@@ -1404,14 +1404,17 @@ class AppSmokeTest {
             }
             assertTrue("tools panel did not open", toolsOpen)
             var slider = device.findObject(By.desc("شفافية القمر الصناعي"))
-            // Tools panel grew (updates section), so scroll further.
-            repeat(24) {
+            // Tools panel grew (updates section): scroll in small
+            // steps and check after each — big swipes overshoot
+            // past the slider to the panel bottom (screenshot
+            // evidence), where it is off-screen again.
+            repeat(30) {
                 if (slider == null) {
                     device.swipe(
-                        device.displayWidth / 3, device.displayHeight * 3 / 4,
-                        device.displayWidth / 3, device.displayHeight / 3, 20,
+                        device.displayWidth / 3, device.displayHeight * 62 / 100,
+                        device.displayWidth / 3, device.displayHeight * 42 / 100, 20,
                     )
-                    Thread.sleep(500)
+                    Thread.sleep(400)
                     slider = device.findObject(By.desc("شفافية القمر الصناعي"))
                 }
             }
