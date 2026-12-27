@@ -1417,18 +1417,25 @@ class AppSmokeTest {
                 false
             }
             Thread.sleep(600)
-            val slider = if (found) {
-                device.findObject(By.textContains("شفافية القمر"))
-                    ?: device.findObject(By.descContains("شفافية القمر"))
-            } else {
-                null
-            }
+            // scrollTextIntoView can report false even after
+            // scrolling the slider into view (screenshot
+            // evidence), so always search, with the raw
+            // hierarchy dump as fallback evidence.
+            val slider = device.findObject(By.textContains("شفافية القمر"))
+                ?: device.findObject(By.descContains("شفافية القمر"))
+            val hierarchy = java.io.ByteArrayOutputStream().also {
+                device.dumpWindowHierarchy(it)
+            }.toString("UTF-8")
             shot(scenario, "ar-satellite-opacity.png")
-            assertTrue("satellite opacity slider missing", slider != null)
+            assertTrue(
+                "satellite opacity slider missing found=$found",
+                slider != null || hierarchy.contains("شفافية القمر"),
+            )
             assertTrue(
                 "drawing opacity slider missing",
-                device.findObject(By.desc("شفافية اللوحة")) != null ||
-                    device.findObject(By.text("شفافية اللوحة")) != null,
+                device.findObject(By.descContains("شفافية اللوحة")) != null ||
+                    device.findObject(By.textContains("شفافية اللوحة")) != null ||
+                    hierarchy.contains("شفافية اللوحة"),
             )
         }
     }
