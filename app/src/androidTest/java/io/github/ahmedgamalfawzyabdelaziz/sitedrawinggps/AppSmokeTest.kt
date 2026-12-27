@@ -1439,11 +1439,12 @@ class AppSmokeTest {
             repeat(30) {
                 if (slider == null) {
                     device.swipe(
-                        device.displayWidth / 3, device.displayHeight * 62 / 100,
-                        device.displayWidth / 3, device.displayHeight * 42 / 100, 20,
+                        device.displayWidth / 3, device.displayHeight * 58 / 100,
+                        device.displayWidth / 3, device.displayHeight * 46 / 100, 60,
                     )
-                    Thread.sleep(400)
+                    Thread.sleep(700)
                     slider = device.findObject(By.text("شفافية القمر الصناعي"))
+                        ?: device.findObject(By.desc("شفافية القمر الصناعي"))
                 }
             }
             shot(scenario, "ar-satellite-opacity.png")
