@@ -1418,8 +1418,8 @@ class AppSmokeTest {
             }
             Thread.sleep(600)
             val slider = if (found) {
-                device.findObject(By.text("شفافية القمر الصناعي"))
-                    ?: device.findObject(By.desc("شفافية القمر الصناعي"))
+                device.findObject(By.textContains("شفافية القمر"))
+                    ?: device.findObject(By.descContains("شفافية القمر"))
             } else {
                 null
             }
