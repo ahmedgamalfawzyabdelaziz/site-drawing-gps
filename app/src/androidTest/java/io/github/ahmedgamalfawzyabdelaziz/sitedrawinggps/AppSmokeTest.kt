@@ -1403,7 +1403,7 @@ class AppSmokeTest {
                 }
             }
             assertTrue("tools panel did not open", toolsOpen)
-            var slider = device.findObject(By.desc("شفافية القمر الصناعي"))
+            var slider = device.findObject(By.text("شفافية القمر الصناعي"))
             // Tools panel grew (updates section): scroll in small
             // steps and check after each — big swipes overshoot
             // past the slider to the panel bottom (screenshot
@@ -1415,7 +1415,7 @@ class AppSmokeTest {
                         device.displayWidth / 3, device.displayHeight * 42 / 100, 20,
                     )
                     Thread.sleep(400)
-                    slider = device.findObject(By.desc("شفافية القمر الصناعي"))
+                    slider = device.findObject(By.text("شفافية القمر الصناعي"))
                 }
             }
             shot(scenario, "ar-satellite-opacity.png")
