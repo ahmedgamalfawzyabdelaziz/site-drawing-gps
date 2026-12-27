@@ -65,9 +65,14 @@ Real app screens on an emulator with a synthetic sample drawing —
 not a real project. The interface is Arabic-first.
 
 <p align="center">
+  <img src="docs/screenshots/gps-ar.png" width="24%" alt="GPS position point on the synthetic sample drawing with fix accuracy at the bottom">
   <img src="docs/screenshots/main-ar.png" width="24%" alt="Synthetic drawing in the dark engineering viewer with the side rail">
   <img src="docs/screenshots/layers-ar.png" width="24%" alt="Layers panel with search and on/off switches">
   <img src="docs/screenshots/compass-ar.png" width="24%" alt="Compass heading-up mode with the north indicator">
+</p>
+
+<p align="center">
+  <sub>GPS point on the drawing · Viewer and side rail · Layers · Compass mode</sub>
 </p>
 
 ## About the app

@@ -73,9 +73,14 @@
 مشروع حقيقي.
 
 <p align="center" dir="rtl">
+  <img src="docs/screenshots/gps-ar.png" width="24%" alt="نقطة موقع GPS على لوحة العينة الاصطناعية مع دقة الموقع أسفل الشاشة">
   <img src="docs/screenshots/main-ar.png" width="24%" alt="اللوحة الاصطناعية في العارض الهندسي الغامق مع الشريط الجانبي">
   <img src="docs/screenshots/layers-ar.png" width="24%" alt="لوحة الطبقات مع البحث ومفاتيح التشغيل والإطفاء">
   <img src="docs/screenshots/compass-ar.png" width="24%" alt="وضع البوصلة مع مؤشر الشمال">
+</p>
+
+<p align="center" dir="rtl">
+  <sub>نقطة GPS على اللوحة · العارض والشريط الجانبي · الطبقات · وضع البوصلة</sub>
 </p>
 
 ## عن التطبيق
