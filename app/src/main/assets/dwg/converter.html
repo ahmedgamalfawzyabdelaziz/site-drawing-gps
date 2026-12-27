@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>DWG converter</title></head>
+<body>
+<script>
+// Report module-load failures too: in v0.1.1 a broken asset import path
+// killed this script silently and the app hung/crashed with no message.
+window.addEventListener('error', function (e) {
+  try { Android.onError('engine load: ' + (e.message || e.type)); } catch (_) {}
+});
+window.addEventListener('unhandledrejection', function (e) {
+  try { Android.onError('engine: ' + String(e.reason)); } catch (_) {}
+});
+function stage(name) {
+  try { Android.onStage(name); } catch (_) {}
+}
+stage('page-loaded');
+</script>
+<script type="module">
+// Local DWG -> DXF conversion with the bundled LibreDWG WASM engine.
+// Layout: this page and dist/libredwg-web.js live under assets/dwg/;
+// that module imports ../wasm/libredwg-web.js, so the wasm pair is
+// packaged under assets/wasm/ and create() is pointed there.
+import { LibreDwg } from './libredwg-web.js';
+
+async function convert() {
+  try {
+    stage('module-loaded');
+    const libredwg = await LibreDwg.create('../wasm');
+    stage('wasm-ready');
+    const response = await fetch('/cache/input.dwg');
+    if (!response.ok) throw new Error('input missing: HTTP ' + response.status);
+    const buffer = await response.arrayBuffer();
+    stage('input-read bytes=' + buffer.byteLength);
+    const dxfBytes = libredwg.dwg_write_dxf(buffer);
+    if (!dxfBytes || !dxfBytes.length) {
+      throw new Error('conversion failed: engine returned no DXF');
+    }
+    stage('converted bytes=' + dxfBytes.length);
+    const text = new TextDecoder('utf-8').decode(dxfBytes);
+    const CHUNK = 262144;
+    for (let i = 0; i < text.length; i += CHUNK) {
+      Android.onChunk(text.slice(i, i + CHUNK));
+    }
+    stage('output-sent chars=' + text.length);
+    Android.onDone();
+  } catch (e) {
+    Android.onError(String(e && e.message ? e.message : e));
+  }
+}
+convert();
+</script>
+</body>
+</html>

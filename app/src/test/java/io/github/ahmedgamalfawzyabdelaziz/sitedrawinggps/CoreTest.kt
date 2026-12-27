@@ -1,0 +1,568 @@
+package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps
+
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Calibration
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfDrawing
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfStats
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Entity
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.EntityIndex
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LayerInfo
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Lod
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfParser
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Formats
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Geo
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LatLon
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.GpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Measure
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
+import java.io.File
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CoreTest {
+
+    // Reference vector computed with PROJ (EPSG:4326 -> EPSG:22992).
+    @Test
+    fun redBeltForwardMatchesProj() {
+        val en = Geo.latLonToRedBelt(30.0444, 31.2357)
+        assertEquals(637570.8616664194, en.easting, 0.01)
+        assertEquals(814926.6705967562, en.northing, 0.01)
+    }
+
+    @Test
+    fun redBeltRoundTrip() {
+        for ((lat, lon) in listOf(
+            30.0444 to 31.2357, 29.9 to 31.1, 30.2 to 32.3, 31.2 to 29.9,
+        )) {
+            val en = Geo.latLonToRedBelt(lat, lon)
+            val back = Geo.redBeltToLatLon(en.easting, en.northing)
+            assertEquals(lat, back.lat, 1e-7)
+            assertEquals(lon, back.lon, 1e-7)
+        }
+    }
+
+    @Test
+    fun datumShiftApplied() {
+        val en = Geo.latLonToRedBelt(30.0, 31.0)
+        val shift = hypot(en.easting - 615000, en.northing - 810000)
+        assertTrue("shift $shift", shift in 50.0..300.0)
+    }
+
+    @Test
+    fun calibrationRecoversKnownTransform() {
+        val origin = LatLon(30.05, 31.25)
+        val rot = 30 * Math.PI / 180
+        fun toLatLon(x: Double, y: Double): LatLon {
+            val east = cos(rot) * x - sin(rot) * y
+            val north = sin(rot) * x + cos(rot) * y
+            return LatLon(
+                origin.lat + north / 111195,
+                origin.lon + east / (111195 * cos(origin.lat * Math.PI / 180)),
+            )
+        }
+        val drawing = listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(0.0, 50.0))
+        val cal = Calibration.fromLatLon(drawing, drawing.map { toLatLon(it.x, it.y) })
+        assertNotNull(cal)
+        assertTrue(cal!!.maxResidual < 0.05)
+        assertEquals(1.0, cal.scale(), 0.01)
+        val centre = cal.drawingToLatLon(50.0, 25.0)
+        val back = cal.latLonToDrawing(centre.lat, centre.lon)
+        assertEquals(50.0, back.x, 0.01)
+        assertEquals(25.0, back.y, 0.01)
+    }
+
+    @Test
+    fun collinearCalibrationRejected() {
+        val drawing = listOf(Pt(0.0, 0.0), Pt(50.0, 0.0), Pt(100.0, 0.0))
+        val ground = listOf(
+            LatLon(30.05, 31.25), LatLon(30.05, 31.2505), LatLon(30.05, 31.251),
+        )
+        assertNull(Calibration.fromLatLon(drawing, ground))
+    }
+
+    private fun sampleDxf(): String {
+        // Unit tests run from the module dir; the sample lives in assets
+        // and at the repo root.
+        val candidates = listOf(
+            File("src/main/assets/sample.dxf"),
+            File("app/src/main/assets/sample.dxf"),
+            File("../samples/sample.dxf"),
+        )
+        return candidates.first { it.exists() }.readText()
+    }
+
+    @Test
+    fun parsesSampleLayersEntitiesUnits() {
+        val d = DxfParser.parse(sampleDxf())
+        assertEquals(6, d.insUnits)
+        assertEquals(
+            listOf("BUILDINGS", "NOTES", "ROADS"),
+            d.layers.map { it.name }.sorted(),
+        )
+        val building = d.entities.first { it.layer == "BUILDINGS" }
+        assertEquals("polyline", building.type)
+        assertTrue(building.closed)
+        assertEquals(
+            listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(100.0, 50.0), Pt(0.0, 50.0)),
+            building.points,
+        )
+        assertEquals(5000.0, Measure.polygonArea(building.points), 1e-9)
+        assertEquals(100.0, Measure.distance(building.points[0], building.points[1]), 1e-9)
+    }
+
+    @Test
+    fun circleArcInsertTextBounds() {
+        val d = DxfParser.parse(sampleDxf())
+        val circle = d.entities.first { it.type == "circle" }
+        assertEquals(Pt(150.0, 25.0), circle.center)
+        assertEquals(15.0, circle.radius, 1e-9)
+        assertEquals(1, d.stats.insertsExpanded)
+        assertTrue(d.entities.any { it.text == "Sample building 100x50" })
+        assertEquals(-20.0, d.bounds!!.minX, 1e-9)
+        assertEquals(170.0, d.bounds!!.maxX, 1e-9)
+        assertEquals(-10.0, d.bounds!!.minY, 1e-9)
+        assertEquals(60.0, d.bounds!!.maxY, 1e-9)
+    }
+
+    @Test
+    fun bulgeArcTessellated() {
+        // Semicircle bulge=1 from (0,0) to (10,0): arc must bulge to y=-5
+        // (positive bulge = counter-clockwise from start to end).
+        val dxf = """
+            0
+            SECTION
+            2
+            ENTITIES
+            0
+            LWPOLYLINE
+            8
+            0
+            90
+            2
+            70
+            0
+            10
+            0
+            20
+            0
+            42
+            1
+            10
+            10
+            20
+            0
+            0
+            ENDSEC
+            0
+            EOF
+        """.trimIndent()
+        val d = DxfParser.parse(dxf)
+        val pts = d.entities.first().points
+        assertTrue(pts.size > 4)
+        assertEquals(-5.0, pts.minOf { it.y }, 0.01)
+        assertEquals(15.71, Measure.polylineLength(pts), 0.05)
+    }
+
+    @Test
+    fun rejectsNonDxf() {
+        try {
+            DxfParser.parse("hello world")
+            throw AssertionError("should have thrown")
+        } catch (expected: IllegalArgumentException) {
+            // ok
+        }
+    }
+
+    @Test
+    fun streamingParseSkipsHugeIrrelevantSections() {
+        // Converted drawings carry large OBJECTS/CLASSES sections; the
+        // streaming parser must drop them as they pass, not retain them.
+        val sb = StringBuilder()
+        sb.append("0\nSECTION\n2\nOBJECTS\n")
+        repeat(200_000) { sb.append("0\nDICTIONARY\n5\nABC$it\n330\n0\n") }
+        sb.append("0\nENDSEC\n")
+        sb.append(sampleDxf())
+        val d = DxfParser.parse(
+            java.io.BufferedReader(java.io.StringReader(sb.toString())),
+        )
+        assertTrue(d.entities.isNotEmpty())
+        assertEquals(6, d.insUnits)
+    }
+
+    @Test
+    fun corruptAndTruncatedDxfRejectedCleanly() {
+        for (bad in listOf("", "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n", "garbage")) {
+            try {
+                val d = DxfParser.parse(bad)
+                // Truncated-but-sectioned input must not crash; it may
+                // parse to partial/no geometry, which the UI reports.
+                assertTrue(d.entities.size <= 1)
+            } catch (expected: IllegalArgumentException) {
+                // ok
+            }
+        }
+    }
+
+    @Test
+    fun formatSniffing() {
+        assertEquals(Formats.Kind.DWG, Formats.sniff("AC1032xxxx".toByteArray()))
+        assertEquals("R2018", Formats.dwgVersion("AC1032xxxx".toByteArray()))
+        assertEquals(Formats.Kind.PDF, Formats.sniff("%PDF-1.7".toByteArray()))
+        assertEquals(
+            Formats.Kind.IMAGE,
+            Formats.sniff(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)),
+        )
+        assertEquals(Formats.Kind.DXF, Formats.sniff("0\nSECTION\n".toByteArray()))
+        assertNull(Formats.sniff("random".toByteArray()))
+    }
+
+    @Test
+    fun csvGuard() {
+        assertEquals("'=SUM(A1)", Measure.csvCell("=SUM(A1)"))
+        assertEquals("\"a,b\"", Measure.csvCell("a,b"))
+        assertEquals("plain", Measure.csvCell("plain"))
+    }
+
+    @Test
+    fun calibrationRejectsNearCollinearAndOutliers() {
+        val drawing = listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(0.0, 100.0))
+        // Near-collinear ground points.
+        val collinear = listOf(
+            LatLon(30.0, 31.0), LatLon(30.0009, 31.0), LatLon(30.0018, 31.00001),
+        )
+        assertEquals(null, Calibration.fromLatLon(drawing, collinear))
+        // Out-of-range latitude (swapped-looking).
+        val swapped = listOf(
+            LatLon(131.0, 30.0), LatLon(131.001, 30.0), LatLon(131.0, 30.001),
+        )
+        assertEquals(null, Calibration.fromLatLon(drawing, swapped))
+        // Implausible spread (typo tens of km away).
+        val far = listOf(
+            LatLon(30.0, 31.0), LatLon(30.001, 31.0), LatLon(31.0, 32.0),
+        )
+        assertEquals(null, Calibration.fromLatLon(drawing, far))
+        // Sane triangle still calibrates.
+        val sane = listOf(
+            LatLon(30.0, 31.0), LatLon(30.0009, 31.0), LatLon(30.0, 31.001),
+        )
+        assertTrue(Calibration.fromLatLon(drawing, sane) != null)
+    }
+
+    // Regression for the v0.1.3 ANR: a very-large-drawing drawing was drawn
+    // entity-by-entity on the main thread every frame. Rendering now
+    // goes through this spatial index + LOD on a background thread.
+    @Test
+    fun entityIndexQueriesOnlyViewport() {
+        val entities = mutableListOf<Entity>()
+        for (i in 0 until 10_000) {
+            val x = (i % 100) * 10.0
+            val y = (i / 100) * 10.0
+            entities.add(
+                Entity("line", "L${i % 600}", listOf(Pt(x, y), Pt(x + 2, y + 2))),
+            )
+        }
+        // One drawing-spanning entity (goes to the always-checked list).
+        entities.add(Entity("line", "L0", listOf(Pt(0.0, 0.0), Pt(1000.0, 1000.0))))
+        val layers = (0 until 600).map { LayerInfo("L$it", 0xFFE8E8ED, true) }
+        val drawing = DxfDrawing(
+            entities, layers, Bounds(0.0, 0.0, 1000.0, 1000.0),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val hits = index.query(Bounds(100.0, 100.0, 200.0, 200.0))
+        assertTrue("hits ${hits.size}", hits.size in 50..400)
+        assertTrue(hits.contains(entities.lastIndex))
+        assertEquals(hits.size, hits.toSet().size)
+        val all = index.query(Bounds(-10.0, -10.0, 1010.0, 1010.0))
+        assertEquals(entities.size, all.size)
+    }
+
+    @Test
+    fun lodSkipsTinyGeometryAndIllegibleText() {
+        assertTrue(!Lod.visible("line", 0.5, 0.5, 0.0))
+        assertTrue(Lod.visible("line", 5.0, 0.1, 0.0))
+        assertTrue(!Lod.visible("text", 50.0, 3.0, 3.0))
+        assertTrue(Lod.visible("text", 50.0, 12.0, 12.0))
+        assertTrue(Lod.visible("point", 0.0, 0.0, 0.0))
+    }
+
+    @Test
+    fun lodSimplifyCollapsesDensePoints() {
+        val pts = (0..100).map { Pt(it * 0.1, 0.0) }
+        val simplified = Lod.simplify(pts, 1.0)
+        assertTrue("simplified ${simplified.size}", simplified.size in 8..14)
+        assertEquals(pts.first(), simplified.first())
+        assertEquals(pts.last(), simplified.last())
+    }
+
+    // --- Gesture view transform (v0.1.7 user report: one-finger drag
+    // did not move the drawing, pinch zoom threw it elsewhere) ---
+
+    @Test
+    fun oneFingerPanMovesDrawingByDragDelta() {
+        val view = ViewTransform.fit(Bounds(0.0, 0.0, 200.0, 100.0), 1080.0, 1600.0)
+        val p = Pt(50.0, 25.0)
+        val before = view.drawingToScreen(p)
+        val after = view.pannedBy(120.0, -80.0).drawingToScreen(p)
+        assertEquals(before.x + 120.0, after.x, 1e-9)
+        assertEquals(before.y - 80.0, after.y, 1e-9)
+    }
+
+    @Test
+    fun pinchZoomKeepsPointUnderCentroidFixed() {
+        var view = ViewTransform.fit(Bounds(0.0, 0.0, 200.0, 100.0), 1080.0, 1600.0)
+        // Pan first: anchoring must hold from any starting view.
+        view = view.pannedBy(-300.0, 150.0)
+        for (zoom in listOf(2.0, 0.5, 1.37, 0.73)) {
+            val cx = 400.0
+            val cy = 900.0
+            val anchor = view.screenToDrawing(cx, cy)
+            val zoomed = view.zoomedAt(cx, cy, 0.0, 0.0, zoom)
+            val back = zoomed.drawingToScreen(anchor)
+            assertEquals("zoom $zoom x", cx, back.x, 1e-6)
+            assertEquals("zoom $zoom y", cy, back.y, 1e-6)
+            assertEquals(view.scale * zoom, zoomed.scale, 1e-9)
+            view = zoomed
+        }
+    }
+
+    @Test
+    fun pinchZoomWithCentroidMoveFollowsFingers() {
+        val view = ViewTransform.fit(Bounds(0.0, 0.0, 200.0, 100.0), 1080.0, 1600.0)
+        val cx = 500.0
+        val cy = 800.0
+        val anchor = view.screenToDrawing(cx, cy)
+        // Centroid also drifts by (30, -20) while zooming in.
+        val zoomed = view.zoomedAt(cx, cy, 30.0, -20.0, 1.8)
+        val back = zoomed.drawingToScreen(anchor)
+        assertEquals(cx + 30.0, back.x, 1e-6)
+        assertEquals(cy - 20.0, back.y, 1e-6)
+    }
+
+    @Test
+    fun gpsDotInsideExtentsMapsInsideViewportAtFit() {
+        val bounds = Bounds(0.0, 0.0, 200.0, 100.0)
+        val view = ViewTransform.fit(bounds, 1080.0, 1600.0)
+        val vis = gpsVisibility(Pt(100.0, 50.0), bounds, view, 1080.0, 1600.0)
+        assertTrue("expected OnScreen, got $vis", vis is GpsVisibility.OnScreen)
+    }
+
+    @Test
+    fun gpsDotOffScreenAndOutsideDrawingAreReported() {
+        val bounds = Bounds(0.0, 0.0, 200.0, 100.0)
+        var view = ViewTransform.fit(bounds, 1080.0, 1600.0)
+        // Zoom deep into a corner: centre point leaves the viewport.
+        view = view.zoomedAt(100.0, 100.0, 0.0, 0.0, 20.0)
+        val off = gpsVisibility(Pt(100.0, 50.0), bounds, view, 1080.0, 1600.0)
+        assertTrue("expected OffScreen, got $off", off is GpsVisibility.OffScreen)
+        // A fix far outside the drawing must say so, with distance.
+        val out = gpsVisibility(
+            Pt(500.0, 50.0), bounds,
+            ViewTransform.fit(bounds, 1080.0, 1600.0), 1080.0, 1600.0,
+        )
+        assertTrue("expected OutsideDrawing, got $out", out is GpsVisibility.OutsideDrawing)
+        assertEquals(300.0, (out as GpsVisibility.OutsideDrawing).distanceUnits, 1e-9)
+        // Edge indicator stays inside the canvas.
+        assertTrue(out.edgeX in 0.0..1080.0 && out.edgeY in 0.0..1600.0)
+    }
+
+    @Test
+    fun redBeltBoundsDetectedLocalBoundsNotGuessed() {
+        assertTrue(
+            boundsLookLikeRedBelt(Bounds(637_000.0, 814_000.0, 638_000.0, 815_000.0)),
+        )
+        assertTrue(!boundsLookLikeRedBelt(Bounds(0.0, 0.0, 1_000.0, 975.0)))
+        assertTrue(!boundsLookLikeRedBelt(Bounds(-20.0, -10.0, 165.0, 60.0)))
+    }
+
+    @Test
+    fun redBeltAutoTiePlacesKnownFixInsideGridDrawing() {
+        // A drawing already on Red Belt coordinates: a fix at the
+        // PROJ reference point must land on its grid coordinates.
+        val cal = Calibration.fromRedBeltOffset(0.0, 0.0, 637570.0, 814926.0)
+        assertNotNull(cal)
+        val pt = cal!!.latLonToDrawing(30.0444, 31.2357)
+        assertEquals(637570.86, pt.x, 2.0)
+        assertEquals(814926.67, pt.y, 2.0)
+    }
+
+    @Test
+    fun diagnosticsShareTextCarriesLogAndCapsTail() {
+        // Receivers that drop the .txt attachment must still get the
+        // log as EXTRA_TEXT, most recent lines included, capped.
+        val small = diagnosticsShareText("line one\nlatest stage\n")
+        assertTrue(small.contains("site-drawing-gps diagnostics"))
+        assertTrue(small.contains("latest stage"))
+        val big = (1..5000).joinToString("\n") { "stage $it" } + "\nFINAL LINE"
+        val capped = diagnosticsShareText(big, maxChars = 4000)
+        assertTrue("cap exceeded: ${capped.length}", capped.length <= 4000)
+        assertTrue(capped.contains("truncated"))
+        assertTrue("recent tail lost", capped.contains("FINAL LINE"))
+    }
+
+    @Test
+    fun tileZoomMatchesScreenResolution() {
+        // Native metres-per-pixel at lat 30 for z17/18/19.
+        fun mpp(z: Int) = 156543.03392 * cos(30.0 * Math.PI / 180) / (1 shl z)
+        assertEquals(17, tileZoomFor(mpp(17), 30.0))
+        assertEquals(18, tileZoomFor(mpp(18), 30.0))
+        assertEquals(19, tileZoomFor(mpp(19), 30.0))
+        // Zooming in (smaller mpp) must request sharper tiles, and
+        // never floor to a level upscaled ~2x (v0.1.7 blur).
+        assertEquals(18, tileZoomFor(mpp(17) / 1.6, 30.0))
+        assertTrue(tileZoomFor(0.3, 30.0) > tileZoomFor(1.2, 30.0))
+        // Caps: provider maximum and sane minimum.
+        assertEquals(19, tileZoomFor(0.01, 30.0))
+        assertEquals(1, tileZoomFor(1e7, 30.0))
+    }
+
+    @Test
+    fun rotationTransformRoundTripsAtCompassAngles() {
+        // Heading-up: rotation = -heading. Point mapping must
+        // invert exactly at 0/90/180 and arbitrary angles, or the
+        // GPS dot / measurement taps land in the wrong place.
+        for (rot in listOf(0.0, -90.0, -180.0, -37.0, 123.0)) {
+            val v = ViewTransform(2.5, 400.0, 700.0, rot)
+            val p = Pt(123.0, 45.0)
+            val scr = v.drawingToScreen(p)
+            val back = v.screenToDrawing(scr.x, scr.y)
+            assertEquals("rot=$rot x", p.x, back.x, 1e-9)
+            assertEquals("rot=$rot y", p.y, back.y, 1e-9)
+        }
+        // Facing east (heading 90, rotation -90): a point north of
+        // the user (drawing +y) must appear to the LEFT of screen
+        // centre, and a point east (+x) at the TOP.
+        val east = ViewTransform(1.0, 500.0, 500.0, -90.0)
+        val northPt = east.drawingToScreen(Pt(0.0, 100.0))
+        assertTrue("north should be left: $northPt", northPt.x < 500.0)
+        assertEquals(500.0, northPt.y, 1e-9)
+        val eastPt = east.drawingToScreen(Pt(100.0, 0.0))
+        assertEquals(500.0, eastPt.x, 1e-9)
+        assertTrue("east should be up: $eastPt", eastPt.y < 500.0)
+    }
+
+    @Test
+    fun gesturesStayAnchoredUnderRotation() {
+        val v = ViewTransform(2.0, 300.0, 600.0, -64.0)
+        // Pinch: anchor drawing point stays under moved centroid.
+        val anchorBefore = v.screenToDrawing(450.0, 800.0)
+        val zoomed = v.zoomedAt(450.0, 800.0, 30.0, -20.0, 1.8)
+        val anchorAfter = zoomed.screenToDrawing(480.0, 780.0)
+        assertEquals(anchorBefore.x, anchorAfter.x, 1e-9)
+        assertEquals(anchorBefore.y, anchorAfter.y, 1e-9)
+        assertEquals(-64.0, zoomed.rotationDeg, 1e-9)
+        // Pan follows the finger exactly at any rotation.
+        val panned = v.pannedBy(50.0, -30.0)
+        val a = v.drawingToScreen(Pt(10.0, 10.0))
+        val b = panned.drawingToScreen(Pt(10.0, 10.0))
+        assertEquals(50.0, b.x - a.x, 1e-9)
+        assertEquals(-30.0, b.y - a.y, 1e-9)
+        // Rotating keeps the centre drawing point pinned.
+        val centreBefore = v.screenToDrawing(540.0, 900.0)
+        val rotated = v.withRotation(-170.0, 540.0, 900.0)
+        val centreAfter = rotated.screenToDrawing(540.0, 900.0)
+        assertEquals(centreBefore.x, centreAfter.x, 1e-9)
+        assertEquals(centreBefore.y, centreAfter.y, 1e-9)
+        // Centring the GPS dot works rotated.
+        val centred = v.centeredOn(Pt(80.0, 60.0), 1080.0, 1800.0)
+        val dot = centred.drawingToScreen(Pt(80.0, 60.0))
+        assertEquals(540.0, dot.x, 1e-9)
+        assertEquals(900.0, dot.y, 1e-9)
+    }
+
+    @Test
+    fun headingSmoothingWrapsTheShortWay() {
+        assertEquals(0.0, normalizeDeg(360.0), 1e-9)
+        assertEquals(350.0, normalizeDeg(-10.0), 1e-9)
+        // 359 -> 1 must move +2 worth, not sweep backwards.
+        val s = smoothHeadingDeg(359.0, 1.0, 0.5)
+        assertEquals(0.0, s, 1e-9)
+        val s2 = smoothHeadingDeg(10.0, 350.0, 0.5)
+        assertEquals(0.0, s2, 1e-9)
+        assertEquals(45.0, smoothHeadingDeg(0.0, 90.0, 0.5), 1e-9)
+    }
+
+    @Test
+    fun tileCacheEvictsOldestBeyondCapAndExpires() {
+        val mb = 1024L * 1024
+        val entries = listOf(
+            TileCachePolicy.Entry("old", 80 * mb, 1000),
+            TileCachePolicy.Entry("mid", 80 * mb, 2000),
+            TileCachePolicy.Entry("new", 80 * mb, 3000),
+        )
+        // 240MB > 200MB cap: only the oldest goes.
+        assertEquals(listOf("old"), TileCachePolicy.evictions(entries))
+        assertTrue(
+            TileCachePolicy.evictions(entries.take(2)).isEmpty(),
+        )
+        val now = 100L * 24 * 60 * 60 * 1000
+        assertTrue(TileCachePolicy.isFresh(now - 1000, now))
+        assertTrue(
+            !TileCachePolicy.isFresh(
+                now - TileCachePolicy.MAX_AGE_MS - 1, now,
+            ),
+        )
+    }
+
+    @Test
+    fun updateVersionComparisonAndReleaseParsing() {
+        assertTrue(isNewerVersion("0.2.0", "0.1.9"))
+        assertTrue(isNewerVersion("v1.0.0", "0.9.9"))
+        assertTrue(!isNewerVersion("0.2.0", "0.2.0"))
+        assertTrue(!isNewerVersion("0.1.9", "0.2.0"))
+        assertEquals(0, compareVersions("v0.2.0", "0.2.0"))
+        val json = """
+            {"tag_name":"v0.3.1","name":"v0.3.1","assets":[
+              {"name":"site-drawing-gps-0.3.1.apk","size":123,
+               "browser_download_url":"https://example.invalid/app.apk"},
+              {"name":"site-drawing-gps-0.3.1.apk.sha256","size":90,
+               "browser_download_url":"https://example.invalid/app.apk.sha256"}
+            ]}
+        """.trimIndent()
+        val info = parseReleaseJson(json)
+        assertNotNull(info)
+        assertEquals("0.3.1", info!!.version)
+        assertEquals("https://example.invalid/app.apk", info.apkUrl)
+        assertEquals(
+            "https://example.invalid/app.apk.sha256", info.sha256Url,
+        )
+        assertNull(parseReleaseJson("{}"))
+        assertNull(parseReleaseJson("not json"))
+        assertNull(parseReleaseJson("""{"tag_name":"v1.0.0","assets":[]}"""))
+    }
+
+    @Test
+    fun updateHashAndSignerVerificationRefuseTampering() {
+        val bytes = "fake apk bytes".toByteArray()
+        val hex = sha256Hex(bytes)
+        assertEquals(hex, parseSha256File("$hex  app.apk\n"))
+        assertNull(parseSha256File("not-a-hash  app.apk"))
+        assertTrue(verifySha256(bytes, hex))
+        assertTrue(!verifySha256(bytes, sha256Hex("other".toByteArray())))
+        assertTrue(!verifySha256(bytes, null))
+        assertTrue(signerSetsMatch(setOf("aa", "bb"), setOf("bb", "aa")))
+        assertTrue(!signerSetsMatch(setOf("aa"), setOf("cc")))
+        assertTrue(!signerSetsMatch(emptySet(), setOf("aa")))
+        assertTrue(!signerSetsMatch(setOf("aa"), emptySet()))
+    }
+}

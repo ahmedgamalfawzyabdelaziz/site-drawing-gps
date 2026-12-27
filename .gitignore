@@ -1,0 +1,51 @@
+# Private drawings and site data — never commit
+*.dwg
+*.dxf
+*.DWG
+*.DXF
+*.Dwg
+*.Dxf
+*.BAK
+!samples/sample.dxf
+*.bak
+*.dwl
+*.dwl2
+drawings/
+private/
+local-data/
+*.local.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Dependencies / build output
+node_modules/
+dist/
+build/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.webp
+!samples/*.png
+points*.csv
+*.csv
+screenshot*.png
+
+# Android / signing — never commit
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.gradle/
+app/build/
+build/
+*.apk
+*.aab
+!app/src/main/assets/sample.dxf
+!app/src/androidTest/assets/big-synthetic.dwg
+
+!docs/screenshots/*.png

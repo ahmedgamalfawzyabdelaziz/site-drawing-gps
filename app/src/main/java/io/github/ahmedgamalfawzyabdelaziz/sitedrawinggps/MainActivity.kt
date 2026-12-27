@@ -1,0 +1,3153 @@
+package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.pdf.PdfRenderer
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Calibration
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfDrawing
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfParser
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.EntityIndex
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Formats
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Geo
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LatLon
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Measure
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.GpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ReleaseInfo
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
+import java.io.File
+import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.tan
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val MAX_FILE_BYTES = 64L * 1024 * 1024
+
+// Fixed blueprint identity (reference-inspired, not copied): deep navy
+// canvas, pale CAD lines, cyan crosshair and blue GPS point. Explicit
+// colours everywhere so Material You / wallpaper themes never change it.
+private val Navy = Color(0xFF07131F)
+private val NavyPanel = Color(0xE60B1D2D)
+private val NavyPanelSolid = Color(0xFF0B1D2D)
+private val Cyan = Color(0xFF22D3EE)
+private val GpsBlue = Color(0xFF1D9BF0)
+private val Pale = Color(0xFFE6F4FF)
+private val Muted = Color(0xFF9FB6C9)
+private val Amber = Color(0xFFFFCC00)
+private val Teal = Color(0xFF0E7C8C)
+
+private enum class Mode(val label: String) {
+    INSPECT("إحداثيات"),
+    DISTANCE("قياس مسافة"),
+    AREA("قياس مساحة"),
+    EXTRACT("استخراج نقطة"),
+    CALIBRATE("معايرة"),
+}
+
+private data class LoadedDrawing(
+    val name: String,
+    val fingerprint: String,
+    val vector: DxfDrawing?,
+    val bitmap: Bitmap?,
+    val bounds: Bounds,
+    val note: String,
+)
+
+private data class ExtractedPoint(val label: String, val drawing: Pt)
+private data class Checkpoint(val label: String, val lat: Double, val lon: Double, val accuracy: Float)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Coordinates and CSV must always use Latin digits and '.' decimals,
+        // whatever the device language is.
+        Locale.setDefault(Locale.US)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Cyan, onPrimary = Navy,
+                    secondary = GpsBlue, onSecondary = Color.White,
+                    background = Navy, onBackground = Pale,
+                    surface = NavyPanelSolid, onSurface = Pale,
+                    surfaceVariant = Color(0xFF102A40),
+                    onSurfaceVariant = Muted,
+                    outline = Color(0xFF2B5878),
+                ),
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = Navy) {
+                    App()
+                }
+            }
+        }
+    }
+}
+
+private fun fingerprint(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it) }.take(16)
+
+private fun displayName(context: Context, uri: Uri): String {
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        if (idx >= 0 && cursor.moveToFirst()) return cursor.getString(idx) ?: "drawing"
+    }
+    return uri.lastPathSegment ?: "drawing"
+}
+
+private fun parseNum(text: String): Double? {
+    val latin = text.map { ch ->
+        when (ch) {
+            in '\u0660'..'\u0669' -> '0' + (ch - '\u0660')
+            in '\u06F0'..'\u06F9' -> '0' + (ch - '\u06F0')
+            '\u066B' -> '.'
+            else -> ch
+        }
+    }.joinToString("")
+    return latin.trim().toDoubleOrNull()
+}
+
+@Composable
+private fun Chip(label: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+    val content: @Composable () -> Unit = {
+        Text(label, maxLines = 1, softWrap = false, fontSize = 14.sp)
+    }
+    if (selected) {
+        Button(
+            onClick = onClick, enabled = enabled,
+            modifier = Modifier.height(48.dp),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Teal, contentColor = Color.White,
+            ),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        ) { content() }
+    } else {
+        OutlinedButton(
+            onClick = onClick, enabled = enabled,
+            modifier = Modifier.height(48.dp)
+                .background(NavyPanel, RoundedCornerShape(24.dp)),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Pale),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        ) { content() }
+    }
+}
+
+private fun centroidOf(points: Collection<Offset>): Offset {
+    var x = 0f
+    var y = 0f
+    points.forEach { x += it.x; y += it.y }
+    val n = max(1, points.size)
+    return Offset(x / n, y / n)
+}
+
+private fun spanOf(points: Collection<Offset>, centroid: Offset): Float {
+    var sum = 0f
+    points.forEach { sum += (it - centroid).getDistance() }
+    return if (points.isEmpty()) 0f else sum / points.size
+}
+
+/**
+ * Build the diagnostics share intent. The Uri must ride in ClipData
+ * as well as EXTRA_STREAM: FLAG_GRANT_READ_URI_PERMISSION on the
+ * send intent alone does not propagate through the system chooser to
+ * the chosen app, so the target (e.g. a chat app) received an
+ * unreadable stream and the .txt silently never arrived (v0.1.6
+ * user report: share sheet appeared, file did not).
+ */
+internal fun diagnosticsShareIntent(context: Context, fileOnly: Boolean = false): Intent {
+    val file = diagnosticsShareFile(context)
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+        context,
+        context.packageName + ".fileprovider",
+        file,
+    )
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        // The log text itself also rides in EXTRA_TEXT: some
+        // receivers (reported: "Ask Muse") drop the EXTRA_STREAM
+        // attachment despite a correct grant, and then nothing
+        // arrives at all. Text + file, whichever the target keeps.
+        if (!fileOnly) {
+            putExtra(Intent.EXTRA_TEXT, diagnosticsShareText(DiagLog.read(context)))
+        }
+        putExtra(Intent.EXTRA_SUBJECT, file.name)
+        clipData = android.content.ClipData.newUri(
+            context.contentResolver, file.name, uri,
+        )
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    return Intent.createChooser(send, "سجل التشخيص").apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+}
+
+/** Share the diagnostics log as a .txt file attachment. */
+private fun shareDiagnosticsFile(context: Context, fileOnly: Boolean = false) {
+    DiagLog.log(context, "diagnostics: share tapped fileOnly=$fileOnly")
+    context.startActivity(diagnosticsShareIntent(context, fileOnly))
+}
+
+/** Stroke icon for the side rail (no icon-font dependency). */
+@Composable
+private fun RailIcon(kind: String, color: Color, modifier: Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val sw = w * 0.09f
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+            drawLine(color, Offset(w * x1, h * y1), Offset(w * x2, h * y2), sw)
+        when (kind) {
+            "target" -> {
+                drawCircle(color, w * 0.30f, center, style = Stroke(sw))
+                drawCircle(color, w * 0.10f, center)
+                line(0.5f, 0.02f, 0.5f, 0.22f); line(0.5f, 0.78f, 0.5f, 0.98f)
+                line(0.02f, 0.5f, 0.22f, 0.5f); line(0.78f, 0.5f, 0.98f, 0.5f)
+            }
+            "satellite" -> {
+                drawArc(color, 200f, 140f, false,
+                    Offset(w * 0.08f, h * 0.08f),
+                    androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.84f),
+                    style = Stroke(sw))
+                drawCircle(color, w * 0.09f, Offset(w * 0.68f, h * 0.30f))
+                line(0.50f, 0.50f, 0.68f, 0.30f)
+                line(0.50f, 0.62f, 0.50f, 0.88f); line(0.28f, 0.95f, 0.72f, 0.95f)
+            }
+            "layers" -> {
+                for (i in 0..2) {
+                    val y = 0.22f + i * 0.28f
+                    line(0.5f, y - 0.16f, 0.95f, y); line(0.95f, y, 0.5f, y + 0.16f)
+                    line(0.5f, y + 0.16f, 0.05f, y); line(0.05f, y, 0.5f, y - 0.16f)
+                }
+            }
+            "ruler" -> {
+                line(0.12f, 0.88f, 0.88f, 0.12f)
+                line(0.30f, 0.62f, 0.42f, 0.74f); line(0.48f, 0.44f, 0.60f, 0.56f)
+                line(0.66f, 0.26f, 0.78f, 0.38f)
+            }
+            "compass" -> {
+                drawCircle(color, w * 0.42f, center, style = Stroke(sw))
+                line(0.5f, 0.16f, 0.62f, 0.5f); line(0.62f, 0.5f, 0.5f, 0.84f)
+                line(0.5f, 0.84f, 0.38f, 0.5f); line(0.38f, 0.5f, 0.5f, 0.16f)
+                drawCircle(color, w * 0.07f, center)
+            }
+            "fit" -> {
+                line(0.08f, 0.32f, 0.08f, 0.08f); line(0.08f, 0.08f, 0.32f, 0.08f)
+                line(0.68f, 0.08f, 0.92f, 0.08f); line(0.92f, 0.08f, 0.92f, 0.32f)
+                line(0.92f, 0.68f, 0.92f, 0.92f); line(0.92f, 0.92f, 0.68f, 0.92f)
+                line(0.32f, 0.92f, 0.08f, 0.92f); line(0.08f, 0.92f, 0.08f, 0.68f)
+            }
+            "folder" -> {
+                line(0.06f, 0.28f, 0.40f, 0.28f); line(0.40f, 0.28f, 0.52f, 0.42f)
+                line(0.52f, 0.42f, 0.94f, 0.42f); line(0.94f, 0.42f, 0.94f, 0.82f)
+                line(0.94f, 0.82f, 0.06f, 0.82f); line(0.06f, 0.82f, 0.06f, 0.28f)
+            }
+            "list" -> {
+                for (i in 0..2) {
+                    val y = 0.24f + i * 0.26f
+                    drawCircle(color, w * 0.06f, Offset(w * 0.14f, h * y))
+                    line(0.30f, y, 0.90f, y)
+                }
+            }
+            else -> { // tools: sliders
+                for (i in 0..2) {
+                    val y = 0.24f + i * 0.26f
+                    line(0.08f, y, 0.92f, y)
+                    drawCircle(color, w * 0.11f,
+                        Offset(w * (0.32f + i * 0.18f), h * y), style = Stroke(sw))
+                }
+            }
+        }
+    }
+}
+
+/** One side-rail tool: >=48dp target, icon + short label, full name
+ *  as content description (mockup B). */
+@Composable
+private fun RailItem(
+    kind: String,
+    label: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.width(68.dp).heightIn(min = 58.dp)
+            .background(
+                if (selected) Color(0xFF0B4A5C) else Color.Transparent,
+                RoundedCornerShape(12.dp),
+            )
+            .clickable { onClick() }
+            .semantics { contentDescription = description }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        RailIcon(
+            kind,
+            if (selected) Cyan else Pale,
+            Modifier.height(26.dp).width(26.dp),
+        )
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = if (selected) Cyan else Pale,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun App() {
+    val context = LocalContext.current
+    var drawing by remember { mutableStateOf<LoadedDrawing?>(null) }
+    var status by remember {
+        mutableStateOf("افتح لوحة DWG / DXF / PDF / صورة من ملفات الجهاز. اللوحة تُعالج محليًا ولا تُرفع لأي مكان.")
+    }
+    var busy by remember { mutableStateOf(false) }
+    var pendingDwg by remember { mutableStateOf<Pair<String, String>?>(null) } // name, fingerprint
+
+    var calibration by remember { mutableStateOf<Calibration?>(null) }
+    var calibrationNote by remember { mutableStateOf("لا معايرة بعد") }
+    val layerVisible = remember { mutableStateMapOf<String, Boolean>() }
+    var layerSearch by remember { mutableStateOf("") }
+    var layerLimit by remember { mutableStateOf(200) }
+    var showLayers by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
+    var showDiagShare by remember { mutableStateOf(false) }
+
+    var mode by remember { mutableStateOf(Mode.INSPECT) }
+    var snapOn by remember { mutableStateOf(true) }
+    val measurePts = remember { mutableStateListOf<Pt>() }
+    var inspectPt by remember { mutableStateOf<Pt?>(null) }
+    val extracted = remember { mutableStateListOf<ExtractedPoint>() }
+    val checkpoints = remember { mutableStateListOf<Checkpoint>() }
+    var checkpointLabel by remember { mutableStateOf("") }
+
+    // Calibration form: 3 drawing points + 3 lat/lon pairs.
+    val calDrawing = remember { mutableStateListOf<Pt?>(null, null, null) }
+    val calLat = remember { mutableStateListOf("", "", "") }
+    val calLon = remember { mutableStateListOf("", "", "") }
+    var offsetE by remember { mutableStateOf("") }
+    var offsetN by remember { mutableStateOf("") }
+
+    // View transform: screen = offset + (x*scale, -y*scale)
+    var viewScale by remember { mutableStateOf(1.0) }
+    var viewOx by remember { mutableStateOf(0.0) }
+    var viewOy by remember { mutableStateOf(0.0) }
+    // Compass heading-up: viewRot = -heading; 0 = north-up.
+    var viewRot by remember { mutableStateOf(0.0) }
+    var headingUp by remember { mutableStateOf(false) }
+    var headingDeg by remember { mutableStateOf<Double?>(null) }
+    var canvasW by remember { mutableStateOf(1f) }
+    var canvasH by remember { mutableStateOf(1f) }
+
+    var location by remember { mutableStateOf<Location?>(null) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    fun locationAgeSec(): Long? =
+        location?.let { max(0L, (nowMs - it.time) / 1000) }
+    fun freshLocation(): Location? {
+        val loc = location ?: return null
+        val age = (System.currentTimeMillis() - loc.time) / 1000
+        if (age > 15) {
+            Toast.makeText(context, "موقع GPS قديم (عمره ${age} ثانية)؛ استنى موقعًا حديثًا قبل التسجيل", Toast.LENGTH_LONG).show()
+            return null
+        }
+        if (loc.hasAccuracy() && loc.accuracy > 25f) {
+            Toast.makeText(context, "دقة GPS ضعيفة (±${"%.0f".format(loc.accuracy)}م)؛ استنى دقة أفضل قبل التسجيل", Toast.LENGTH_LONG).show()
+            return null
+        }
+        return loc
+    }
+    var tracking by remember { mutableStateOf(false) }
+    var followGps by remember { mutableStateOf(true) }
+    // False only when the user explicitly stopped GPS: returning
+    // to the app must not silently restart tracking they turned
+    // off (v0.2.0 report: "when I turn tracking off it keeps
+    // tracking").
+    var gpsWanted by remember { mutableStateOf(true) }
+
+    var satelliteOn by remember { mutableStateOf(false) }
+    var drawingAlpha by remember { mutableStateOf(1f) }
+    val tileCache = remember { mutableStateMapOf<String, Bitmap>() }
+    val lastSatZoom = remember { intArrayOf(-1) }
+    var tileCacheBytes by remember { mutableStateOf(0L) }
+
+    // Vector drawing rasterised offscreen on a background thread;
+    // gestures only transform the bitmap (see Render.kt). Drawing
+    // a very large number of entities per frame on the main thread caused an ANR.
+    var rendered by remember { mutableStateOf<RenderedVector?>(null) }
+    var rendering by remember { mutableStateOf(false) }
+    var vectorIndex by remember { mutableStateOf<EntityIndex?>(null) }
+    var vectorIndexFp by remember { mutableStateOf<String?>(null) }
+    val renderGen = remember { intArrayOf(0) }
+    // One render at a time: rapid layer toggles supersede the pending
+    // render instead of piling up parallel full renders.
+    val renderDispatcher = remember {
+        kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)
+    }
+
+    fun toast(msg: String) {
+        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    }
+
+    // The log must contain recent stages even when nothing failed:
+    // app start, drawing open, gestures, GPS/calibration state.
+    LaunchedEffect(Unit) {
+        val version = try {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName
+        } catch (_: Exception) {
+            "?"
+        }
+        DiagLog.log(context, "app: start version=$version")
+    }
+
+    // In-app updater (AG-Guard model): check GitHub Releases on
+    // open, banner only, no token, no background notification.
+    // While the repo is private this fails quietly (404) — log
+    // only, no error shown to the user.
+    var updateInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var updateDismissed by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<String?>(null) }
+    var updateBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val current = try {
+            context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName
+        } catch (_: Exception) {
+            null
+        } ?: return@LaunchedEffect
+        val info = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
+            try {
+                val conn = URL(
+                    "https://api.github.com/repos/" +
+                        "ahmedgamalfawzyabdelaziz/site-drawing-gps" +
+                        "/releases/latest",
+                ).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/vnd.github+json")
+                conn.setRequestProperty("User-Agent", "site-drawing-gps")
+                if (conn.responseCode != 200) {
+                    DiagLog.log(
+                        context,
+                        "update: check http=${conn.responseCode}",
+                    )
+                    null
+                } else {
+                    val body = conn.inputStream.use {
+                        it.readBytes().toString(Charsets.UTF_8)
+                    }
+                    parseReleaseJson(body)
+                }
+            } catch (e: Exception) {
+                DiagLog.log(context, "update: check failed ${e.javaClass.simpleName}")
+                null
+            }
+        }
+        if (info != null && isNewerVersion(info.version, current)) {
+            updateInfo = info
+            DiagLog.log(context, "update: available v${info.version}")
+        }
+    }
+
+    fun signerDigests(
+        packageInfo: android.content.pm.PackageInfo,
+    ): Set<String> {
+        val signing = packageInfo.signingInfo ?: return emptySet()
+        val certs = if (signing.hasMultipleSigners()) {
+            signing.apkContentsSigners
+        } else {
+            signing.signingCertificateHistory
+        }
+        return certs.map { sha256Hex(it.toByteArray()) }.toSet()
+    }
+
+    fun downloadUpdate() {
+        val info = updateInfo ?: return
+        if (updateBusy) return
+        updateBusy = true
+        updateState = "جاري تنزيل التحديث…"
+        thread {
+            try {
+                fun fetch(url: String): ByteArray {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 60000
+                    conn.setRequestProperty("User-Agent", "site-drawing-gps")
+                    return conn.inputStream.use { it.readBytes() }
+                }
+                val apkBytes = fetch(info.apkUrl)
+                updateState = "جاري التحقق من التحديث…"
+                // Mandatory SHA-256 from the release asset.
+                val expected = info.sha256Url?.let {
+                    parseSha256File(fetch(it).toString(Charsets.UTF_8))
+                }
+                if (!verifySha256(apkBytes, expected)) {
+                    updateState = "التحديث اترفض: بصمة الملف مش مطابقة. " +
+                        "جرّب تاني أو نزّله يدويًا من صفحة الإصدارات"
+                    DiagLog.log(context, "update: sha256 mismatch, refused")
+                    return@thread
+                }
+                val dir = java.io.File(context.cacheDir, "update")
+                    .apply { mkdirs() }
+                val apkFile = java.io.File(
+                    dir, "site-drawing-gps-${info.version}.apk",
+                )
+                apkFile.writeBytes(apkBytes)
+                // Mandatory signing-certificate match with the
+                // installed app before any install prompt.
+                val pm = context.packageManager
+                val candidate = pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+                val installed = pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+                if (candidate == null ||
+                    !signerSetsMatch(
+                        signerDigests(installed), signerDigests(candidate),
+                    )
+                ) {
+                    apkFile.delete()
+                    updateState = "التحديث اترفض: توقيعه مش نفس توقيع " +
+                        "التطبيق المثبت. متثبتوش من أي مصدر تاني"
+                    DiagLog.log(context, "update: signer mismatch, refused")
+                    return@thread
+                }
+                updateState = "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
+                DiagLog.log(context, "update: verified v${info.version}")
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    context.packageName + ".fileprovider",
+                    apkFile,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                updateState = "تعذر تنزيل التحديث (${e.javaClass.simpleName}). " +
+                    "اتأكد من الإنترنت وجرّب تاني"
+                DiagLog.logThrowable(context, "update: download failed", e)
+            } finally {
+                updateBusy = false
+            }
+        }
+    }
+
+    fun shareDiag(fileOnly: Boolean = false) {
+        try {
+            shareDiagnosticsFile(context, fileOnly)
+            toast("اختر التطبيق اللي هيستلم السجل: هيوصله نص السجل وملفه (.txt)")
+        } catch (e: Throwable) {
+            DiagLog.logThrowable(context, "diagnostics: stage=share failed", e)
+            toast("تعذر مشاركة السجل: ${e.message} — جرّب «احفظ السجل كملف»")
+        }
+    }
+
+    fun copyDiag() {
+        val cm = context.getSystemService(
+            android.content.ClipboardManager::class.java,
+        )
+        cm?.setPrimaryClip(
+            android.content.ClipData.newPlainText(
+                "سجل التشخيص",
+                diagnosticsShareText(DiagLog.read(context)),
+            ),
+        )
+        toast("اتنسخ نص السجل؛ الصقه في أي محادثة")
+    }
+
+    // Fallback when a share target drops the attachment: save the
+    // .txt wherever the user picks, then attach it manually.
+    val saveDiagLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.openOutputStream(uri)?.use {
+                it.write(
+                    ("site-drawing-gps diagnostics\n" + DiagLog.read(context))
+                        .toByteArray(Charsets.UTF_8),
+                )
+            }
+            DiagLog.log(context, "diagnostics: saved to picked file")
+            toast("اتحفظ ملف السجل؛ ارفقه من المكان اللي اخترته")
+        } catch (e: Throwable) {
+            DiagLog.logThrowable(context, "diagnostics: stage=save failed", e)
+            toast("تعذر حفظ السجل: ${e.message}")
+        }
+    }
+
+    fun currentView() = ViewTransform(viewScale, viewOx, viewOy, viewRot)
+
+    fun applyView(v: ViewTransform) {
+        viewScale = v.scale
+        viewOx = v.ox
+        viewOy = v.oy
+        viewRot = v.rotationDeg
+    }
+
+    fun fitView(d: LoadedDrawing) {
+        val v = ViewTransform.fit(
+            d.bounds, canvasW.toDouble(), canvasH.toDouble(),
+        ).withRotation(
+            viewRot, canvasW.toDouble() / 2, canvasH.toDouble() / 2,
+        )
+        applyView(v)
+    }
+
+    fun storageFile(d: LoadedDrawing): File =
+        File(context.filesDir, "drawing-${d.fingerprint}.json")
+
+    fun saveState() {
+        val d = drawing ?: return
+        try {
+            val root = JSONObject()
+            root.put("name", d.name)
+            calibration?.let { cal ->
+                root.put(
+                    "calibration",
+                    JSONObject()
+                        .put("originLat", cal.origin.lat)
+                        .put("originLon", cal.origin.lon)
+                        .put("a", cal.matrix.a).put("b", cal.matrix.b)
+                        .put("c", cal.matrix.c).put("d", cal.matrix.d)
+                        .put("e", cal.matrix.e).put("f", cal.matrix.f)
+                        .put("maxResidual", cal.maxResidual)
+                        .put("note", calibrationNote),
+                )
+            }
+            root.put(
+                "extracted",
+                JSONArray().apply {
+                    extracted.forEach {
+                        put(
+                            JSONObject().put("label", it.label)
+                                .put("x", it.drawing.x).put("y", it.drawing.y),
+                        )
+                    }
+                },
+            )
+            root.put(
+                "checkpoints",
+                JSONArray().apply {
+                    checkpoints.forEach {
+                        put(
+                            JSONObject().put("label", it.label)
+                                .put("lat", it.lat).put("lon", it.lon)
+                                .put("accuracy", it.accuracy.toDouble()),
+                        )
+                    }
+                },
+            )
+            storageFile(d).writeText(root.toString())
+        } catch (_: Exception) {
+            // Persistence is best-effort; the drawing itself is untouched.
+        }
+    }
+
+    fun loadState(d: LoadedDrawing) {
+        calibration = null
+        calibrationNote = "لا معايرة بعد"
+        extracted.clear()
+        checkpoints.clear()
+        try {
+            val file = storageFile(d)
+            if (!file.exists()) return
+            val root = JSONObject(file.readText())
+            root.optJSONObject("calibration")?.let { c ->
+                val matrix = io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Affine(
+                    c.getDouble("a"), c.getDouble("b"), c.getDouble("c"),
+                    c.getDouble("d"), c.getDouble("e"), c.getDouble("f"),
+                )
+                val inverse = matrix.invert()
+                if (inverse != null) {
+                    calibration = Calibration(
+                        LatLon(c.getDouble("originLat"), c.getDouble("originLon")),
+                        matrix, inverse, c.optDouble("maxResidual", 0.0),
+                    )
+                    calibrationNote = c.optString("note", "معايرة محفوظة")
+                }
+            }
+            root.optJSONArray("extracted")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    extracted.add(
+                        ExtractedPoint(
+                            o.optString("label", "P${i + 1}"),
+                            Pt(o.getDouble("x"), o.getDouble("y")),
+                        ),
+                    )
+                }
+            }
+            root.optJSONArray("checkpoints")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    checkpoints.add(
+                        Checkpoint(
+                            o.optString("label", ""),
+                            o.getDouble("lat"), o.getDouble("lon"),
+                            o.optDouble("accuracy", 0.0).toFloat(),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun onDrawingLoaded(d: LoadedDrawing) {
+        drawing = d
+        layerVisible.clear()
+        d.vector?.layers?.forEach { layerVisible[it.name] = it.visible }
+        measurePts.clear()
+        inspectPt = null
+        calDrawing[0] = null; calDrawing[1] = null; calDrawing[2] = null
+        loadState(d)
+        // A saved calibration silently wins over auto-georeference;
+        // log which source is active so a large GPS offset (user
+        // report: outside drawing by hundreds of metres) can be
+        // diagnosed from the log without coordinates.
+        val savedCalibration = calibration != null
+        // A drawing already on Red Belt grid coordinates needs no
+        // manual offset: tie it automatically (still needs a known
+        // check point). A local 0-based drawing is never guessed.
+        if (calibration == null && boundsLookLikeRedBelt(d.bounds)) {
+            Calibration.fromRedBeltOffset(
+                0.0, 0.0,
+                (d.bounds.minX + d.bounds.maxX) / 2,
+                (d.bounds.minY + d.bounds.maxY) / 2,
+            )?.let { cal ->
+                calibration = cal
+                calibrationNote =
+                    "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
+                saveState()
+            }
+        }
+        DiagLog.log(
+            context,
+            "drawing: loaded calibration=${calibration != null} " +
+                "source=" + when {
+                    savedCalibration -> "saved"
+                    calibration != null -> "auto-redbelt"
+                    else -> "none"
+                },
+        )
+        fitView(d)
+        status = d.note
+        busy = false
+    }
+
+    fun loadVector(
+        name: String,
+        fp: String,
+        sourceNote: String,
+        openReader: () -> java.io.BufferedReader,
+    ) {
+        thread {
+            try {
+                DiagLog.log(context, "parse: start $sourceNote")
+                val parsed = openReader().use { DxfParser.parse(it) }
+                val bounds = parsed.bounds
+                    ?: throw IllegalStateException("اللوحة بلا هندسة قابلة للعرض")
+                val unsupported = parsed.stats.unsupported.entries
+                    .sortedByDescending { it.value }.take(4)
+                    .joinToString("، ") { "${it.key}×${it.value}" }
+                val note = buildString {
+                    append("$name: ${parsed.entities.size} عنصر، ${parsed.layers.size} طبقة. $sourceNote")
+                    if (unsupported.isNotEmpty()) append(" كيانات متخطاة: $unsupported.")
+                    if (parsed.stats.truncated) append(" تنبيه: اللوحة مقصوصة عند حد الأمان.")
+                }
+                DiagLog.log(
+                    context,
+                    "parse: ok entities=${parsed.entities.size} layers=${parsed.layers.size}",
+                )
+                (context as ComponentActivity).runOnUiThread {
+                    onDrawingLoaded(LoadedDrawing(name, fp, parsed, null, bounds, note))
+                }
+            } catch (e: Throwable) {
+                DiagLog.log(context, "parse: failed ${e.javaClass.simpleName}: ${e.message}")
+                (context as ComponentActivity).runOnUiThread {
+                    busy = false
+                    status = if (e is OutOfMemoryError) {
+                        "اللوحة أكبر من ذاكرة الجهاز المتاحة للعرض. " +
+                            "جرّب نسخة DXF منظفة أو أخف."
+                    } else {
+                        "تعذر قراءة اللوحة: ${e.message ?: e.javaClass.simpleName}"
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadBitmapDrawing(name: String, fp: String, bitmap: Bitmap, note: String) {
+        val bounds = Bounds(0.0, 0.0, bitmap.width.toDouble(), bitmap.height.toDouble())
+        onDrawingLoaded(LoadedDrawing(name, fp, null, bitmap, bounds, note))
+    }
+
+    fun openBytes(name: String, bytes: ByteArray) {
+        showDiagShare = false
+        if (bytes.size > MAX_FILE_BYTES) {
+            busy = false
+            status = "الملف أكبر من حد الأمان (64MB)."
+            return
+        }
+        val fp = fingerprint(bytes)
+        val kind = Formats.sniff(bytes, name)
+        DiagLog.log(context, "open: kind=$kind bytes=${bytes.size}")
+        when (kind) {
+            Formats.Kind.DXF -> {
+                busy = true
+                status = "جاري قراءة DXF محليًا…"
+                loadVector(name, fp, "DXF أصلي.") {
+                    java.io.BufferedReader(
+                        java.io.InputStreamReader(
+                            java.io.ByteArrayInputStream(bytes), Charsets.ISO_8859_1,
+                        ),
+                    )
+                }
+            }
+            Formats.Kind.DWG -> {
+                busy = true
+                val version = Formats.dwgVersion(bytes) ?: "غير معروف"
+                status = "جاري تحويل DWG ($version) داخل الجهاز بمحرك LibreDWG…"
+                thread {
+                    try {
+                        DwgIo.input(context).writeBytes(bytes)
+                        DwgIo.output(context).delete()
+                        (context as ComponentActivity).runOnUiThread {
+                            pendingDwg = name to fp
+                        }
+                    } catch (e: Throwable) {
+                        DiagLog.logThrowable(context, "open: stage=dwg-prepare failed", e)
+                        (context as ComponentActivity).runOnUiThread {
+                            busy = false
+                            status = "تعذر تجهيز ملف DWG: ${e.message ?: e.javaClass.simpleName}"
+                        }
+                    }
+                }
+            }
+            Formats.Kind.PDF -> {
+                busy = true
+                thread {
+                    try {
+                        val tmp = File(context.cacheDir, "input.pdf")
+                        tmp.writeBytes(bytes)
+                        val pfd = ParcelFileDescriptor.open(
+                            tmp, ParcelFileDescriptor.MODE_READ_ONLY,
+                        )
+                        val renderer = PdfRenderer(pfd)
+                        val page = renderer.openPage(0)
+                        val scale = 2200.0 / max(page.width, page.height)
+                        val bitmap = Bitmap.createBitmap(
+                            max(1, (page.width * scale).toInt()),
+                            max(1, (page.height * scale).toInt()),
+                            Bitmap.Config.ARGB_8888,
+                        )
+                        bitmap.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        page.close()
+                        renderer.close()
+                        pfd.close()
+                        (context as ComponentActivity).runOnUiThread {
+                            loadBitmapDrawing(
+                                name, fp, bitmap,
+                                "$name: أول صفحة PDF كصورة للمعايرة (بلا طبقات).",
+                            )
+                        }
+                    } catch (e: Throwable) {
+                        (context as ComponentActivity).runOnUiThread {
+                            busy = false
+                            status = "تعذر قراءة PDF: ${e.message}"
+                        }
+                    }
+                }
+            }
+            Formats.Kind.IMAGE -> {
+                busy = true
+                thread {
+                    try {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                        var sample = 1
+                        while (max(opts.outWidth, opts.outHeight) / sample > 4096) sample *= 2
+                        val bitmap = BitmapFactory.decodeByteArray(
+                            bytes, 0, bytes.size,
+                            BitmapFactory.Options().apply { inSampleSize = sample },
+                        ) ?: throw IllegalStateException("صورة غير صالحة")
+                        (context as ComponentActivity).runOnUiThread {
+                            loadBitmapDrawing(name, fp, bitmap, "$name: صورة للمعايرة (بلا طبقات).")
+                        }
+                    } catch (e: Throwable) {
+                        (context as ComponentActivity).runOnUiThread {
+                            busy = false
+                            status = "تعذر قراءة الصورة: ${e.message}"
+                        }
+                    }
+                }
+            }
+            null -> {
+                busy = false
+                status = "صيغة غير مدعومة. المدعوم: DWG, DXF, PDF, PNG, JPG, WebP."
+            }
+        }
+    }
+
+    fun openSample() {
+        busy = true
+        thread {
+            try {
+                val bytes = context.assets.open("sample.dxf").use { it.readBytes() }
+                (context as ComponentActivity).runOnUiThread {
+                    openBytes("sample.dxf", bytes)
+                }
+            } catch (e: Throwable) {
+                (context as ComponentActivity).runOnUiThread {
+                    busy = false
+                    status = "تعذر فتح العينة: ${e.message}"
+                }
+            }
+        }
+    }
+
+    fun openUri(uri: Uri) {
+        busy = true
+        status = "جاري فتح الملف من الجهاز…"
+        thread {
+            try {
+                // Size check before loading the whole file into memory.
+                var declaredSize = -1L
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && c.moveToFirst() && !c.isNull(idx)) {
+                        declaredSize = c.getLong(idx)
+                    }
+                }
+                if (declaredSize > MAX_FILE_BYTES) {
+                    throw IllegalStateException("الملف أكبر من حد الأمان (64MB)")
+                }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_FILE_BYTES) {
+                            throw IllegalStateException("الملف أكبر من حد الأمان (64MB)")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: throw IllegalStateException("تعذر فتح الملف")
+                val name = displayName(context, uri)
+                (context as ComponentActivity).runOnUiThread { openBytes(name, bytes) }
+            } catch (e: Throwable) {
+                (context as ComponentActivity).runOnUiThread {
+                    busy = false
+                    status = "تعذر فتح الملف: ${e.message}"
+                }
+            }
+        }
+    }
+    val openLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            context.getSharedPreferences("state", Context.MODE_PRIVATE)
+                .edit().putString("lastDrawingUri", uri.toString()).apply()
+        } catch (_: Exception) {
+        }
+        openUri(uri)
+    }
+    // The drawing changes every visit: offer the last one, never force it.
+    val lastDrawingUri = remember {
+        context.getSharedPreferences("state", Context.MODE_PRIVATE)
+            .getString("lastDrawingUri", null)
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val cal = calibration
+        val csv = buildString {
+            append("label,drawing_x,drawing_y,lat,lon,red_belt_e,red_belt_n\n")
+            extracted.forEach { p ->
+                val ll = cal?.drawingToLatLon(p.drawing.x, p.drawing.y)
+                val en = ll?.let { Geo.latLonToRedBelt(it.lat, it.lon) }
+                append(
+                    listOf(
+                        Measure.csvCell(p.label),
+                        "%.3f".format(p.drawing.x), "%.3f".format(p.drawing.y),
+                        ll?.let { "%.7f".format(it.lat) } ?: "",
+                        ll?.let { "%.7f".format(it.lon) } ?: "",
+                        en?.let { "%.2f".format(it.easting) } ?: "",
+                        en?.let { "%.2f".format(it.northing) } ?: "",
+                    ).joinToString(","),
+                )
+                append("\n")
+            }
+        }
+        try {
+            context.contentResolver.openOutputStream(uri)?.use {
+                it.write(csv.toByteArray(Charsets.UTF_8))
+            }
+            toast("اتصدّر CSV محليًا")
+        } catch (e: Throwable) {
+            toast("تعذر التصدير: ${e.message}")
+        }
+    }
+
+    // --- GPS ---
+    val locationManager = remember {
+        context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    }
+    val listener = remember {
+        object : LocationListener {
+            override fun onLocationChanged(loc: Location) {
+                if (location == null) {
+                    // Accuracy only, never coordinates.
+                    DiagLog.log(
+                        context,
+                        "gps: first fix accuracyM=" +
+                            if (loc.hasAccuracy()) "%.0f".format(loc.accuracy) else "?",
+                    )
+                }
+                location = loc
+            }
+            @Deprecated("deprecated")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+    }
+    fun hasFine() = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    fun hasCoarse() = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_COARSE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    fun stopTracking(userInitiated: Boolean) {
+        try {
+            locationManager.removeUpdates(listener)
+        } catch (_: Exception) {
+        }
+        tracking = false
+        followGps = false
+        location = null
+        if (userInitiated) gpsWanted = false
+        DiagLog.log(context, "gps: tracking stopped user=$userInitiated")
+    }
+
+    fun startTracking() {
+        if (!hasFine() && !hasCoarse()) return
+        gpsWanted = true
+        try {
+            val provider = if (hasFine()) {
+                LocationManager.GPS_PROVIDER
+            } else {
+                status = "⚠️ إذن موقع تقريبي فقط: الدقة ضعيفة جدًا. " +
+                    "فعّل «الموقع الدقيق» للتطبيق من إعدادات الهاتف."
+                LocationManager.NETWORK_PROVIDER
+            }
+            // Live data only: never seed from a last-known fix. The point
+            // appears only when a fresh fix arrives after opening.
+            location = null
+            locationManager.requestLocationUpdates(provider, 1000L, 0.5f, listener)
+            tracking = true
+        } catch (e: Throwable) {
+            status = "تعذر تشغيل GPS: ${e.message}"
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        when {
+            result[Manifest.permission.ACCESS_FINE_LOCATION] == true -> startTracking()
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true -> {
+                toast("اخترت الموقع التقريبي؛ الدقة ضعيفة. فعّل الموقع الدقيق من الإعدادات")
+                startTracking()
+            }
+            else -> toast("إذن الموقع مرفوض؛ GPS لن يعمل")
+        }
+    }
+    var permissionAskedThisSession by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val activity = context as ComponentActivity
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    // Every open/return: drop any old point and request a
+                    // fresh live fix when permission is already granted.
+                    location = null
+                    if ((hasFine() || hasCoarse()) && gpsWanted) {
+                        startTracking()
+                    } else if (!hasFine() && !hasCoarse() &&
+                        !permissionAskedThisSession
+                    ) {
+                        permissionAskedThisSession = true
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                    }
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
+                    // Pause only: gpsWanted survives, so resume
+                    // restarts unless the user stopped GPS.
+                    try {
+                        locationManager.removeUpdates(listener)
+                    } catch (_: Exception) {
+                    }
+                    tracking = false
+                    location = null
+                }
+                else -> {}
+            }
+        }
+        activity.lifecycle.addObserver(observer)
+        onDispose {
+            activity.lifecycle.removeObserver(observer)
+            try {
+                locationManager.removeUpdates(listener)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    LaunchedEffect(tracking) {
+        while (tracking) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+
+    val gpsDrawingPt: Pt? = run {
+        val loc = location
+        val cal = calibration
+        if (loc != null && cal != null) cal.latLonToDrawing(loc.latitude, loc.longitude)
+        else null
+    }
+
+    // Compass heading-up: rotation-vector sensor, circular
+    // low-pass smoothing (raw values jitter), magnetic
+    // declination corrected to true north when a fix is known.
+    // The drawing rotates around the screen centre; gestures,
+    // measurement and the GPS dot all go through the same
+    // ViewTransform rotation, so they stay correct.
+    var compassWarned by remember { mutableStateOf(false) }
+    DisposableEffect(headingUp) {
+        if (!headingUp) {
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(
+                Context.SENSOR_SERVICE,
+            ) as SensorManager
+            val sensor = sensorManager.getDefaultSensor(
+                Sensor.TYPE_ROTATION_VECTOR,
+            )
+            if (sensor == null) {
+                toast("الهاتف ده مفيهوش حساس بوصلة؛ اللوحة هتفضل ثابتة على الشمال")
+                headingUp = false
+                onDispose { }
+            } else {
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val matrix = FloatArray(9)
+                        SensorManager.getRotationMatrixFromVector(
+                            matrix, event.values,
+                        )
+                        val orientation = FloatArray(3)
+                        SensorManager.getOrientation(matrix, orientation)
+                        var heading = normalizeDeg(
+                            Math.toDegrees(orientation[0].toDouble()),
+                        )
+                        location?.let { loc ->
+                            val declination = GeomagneticField(
+                                loc.latitude.toFloat(),
+                                loc.longitude.toFloat(),
+                                loc.altitude.toFloat(),
+                                System.currentTimeMillis(),
+                            ).declination
+                            heading = normalizeDeg(heading + declination)
+                        }
+                        val prev = headingDeg
+                        val smoothed = if (prev == null) {
+                            heading
+                        } else {
+                            smoothHeadingDeg(prev, heading, 0.18)
+                        }
+                        headingDeg = smoothed
+                        val v = currentView().withRotation(
+                            -smoothed,
+                            canvasW.toDouble() / 2,
+                            canvasH.toDouble() / 2,
+                        )
+                        viewOx = v.ox
+                        viewOy = v.oy
+                        viewRot = v.rotationDeg
+                    }
+
+                    override fun onAccuracyChanged(
+                        sensor: Sensor?, accuracy: Int,
+                    ) {
+                        if (accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW &&
+                            !compassWarned
+                        ) {
+                            compassWarned = true
+                            toast(
+                                "دقة البوصلة ضعيفة دلوقتي؛ حرّك الهاتف على " +
+                                    "شكل 8 بعيد عن الحديد عشان تعايرها",
+                            )
+                            DiagLog.log(context, "compass: low accuracy")
+                        }
+                    }
+                }
+                sensorManager.registerListener(
+                    listener, sensor, SensorManager.SENSOR_DELAY_UI,
+                )
+                DiagLog.log(context, "compass: heading-up on")
+                onDispose {
+                    sensorManager.unregisterListener(listener)
+                    DiagLog.log(context, "compass: heading-up off")
+                }
+            }
+        }
+    }
+
+    // Re-rasterise in the background when the settled view leaves the
+    // current bitmap's coverage/zoom, layers change, or a new drawing
+    // loads. Gestures restart this effect, so rendering waits for the
+    // view to settle; the old bitmap keeps moving smoothly meanwhile.
+    val layerKey = layerVisible.entries.fold(17) { acc, e ->
+        acc * 31 + e.key.hashCode() + if (e.value) 1 else 0
+    }
+    val effectiveAlpha = if (satelliteOn) drawingAlpha else 1f
+    LaunchedEffect(
+        drawing, canvasW, canvasH, layerKey, effectiveAlpha,
+        viewScale, viewOx, viewOy, viewRot, headingUp,
+    ) {
+        val d = drawing
+        val vector = d?.vector
+        if (d == null || vector == null) {
+            rendered = null
+            return@LaunchedEffect
+        }
+        if (canvasW <= 1f || canvasH <= 1f) return@LaunchedEffect
+        val cur = rendered
+        val need = cur == null || cur.fingerprint != d.fingerprint ||
+            cur.layerKey != layerKey ||
+            cur.alphaBucket != (effectiveAlpha * 20).toInt() ||
+            !cur.covers(viewScale, viewOx, viewOy, canvasW, canvasH, viewRot)
+        if (!need) return@LaunchedEffect
+        if (cur != null && cur.fingerprint == d.fingerprint) {
+            kotlinx.coroutines.delay(160)
+        }
+        val gen = ++renderGen[0]
+        rendering = true
+        try {
+            val index = if (vectorIndexFp == d.fingerprint) {
+                vectorIndex!!
+            } else {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    EntityIndex(vector)
+                }.also {
+                    vectorIndex = it
+                    vectorIndexFp = d.fingerprint
+                }
+            }
+            val visibleLayer = BooleanArray(vector.layers.size) { i ->
+                layerVisible[vector.layers[i].name] != false
+            }
+            val result = kotlinx.coroutines.withContext(renderDispatcher) {
+                renderVector(
+                    index, visibleLayer, d.fingerprint, layerKey,
+                    effectiveAlpha, viewScale, viewOx, viewOy, canvasW, canvasH,
+                    isCurrent = { gen == renderGen[0] },
+                    rotationDeg = viewRot,
+                    // Wider margin in compass mode so rotating the
+                    // phone does not expose unrendered corners.
+                    marginFrac = if (headingUp) 0.55 else 0.3,
+                )
+            }
+            if (result != null && gen == renderGen[0]) {
+                rendered = result
+                DiagLog.log(
+                    context,
+                    "render: entities=${index.size} drawn=${result.drawn} " +
+                        "lodSkipped=${result.lodSkipped} culled=${result.culled} " +
+                        "ms=${result.renderMs}",
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            DiagLog.logThrowable(context, "render: stage=failed", e)
+            status = "تعذر رسم اللوحة: ${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            if (gen == renderGen[0]) rendering = false
+        }
+    }
+
+    fun centerOnGps() {
+        val p = gpsDrawingPt ?: return
+        val v = currentView()
+            .centeredOn(p, canvasW.toDouble(), canvasH.toDouble())
+        viewOx = v.ox
+        viewOy = v.oy
+    }
+
+    // Follow must never fight the user's fingers: recentring on
+    // every 1-second fix made pan/zoom jump back (v0.1.6 report).
+    // Centre once when the dot is off-screen; while following, only
+    // recentre when the dot is about to leave the viewport. Any
+    // manual pan/zoom turns follow off (see gesture handler).
+    LaunchedEffect(gpsDrawingPt, followGps, tracking, drawing) {
+        val p = gpsDrawingPt
+        val d = drawing
+        if (p != null && d != null && followGps && tracking) {
+            val vis = gpsVisibility(
+                p, d.bounds, currentView(),
+                canvasW.toDouble(), canvasH.toDouble(),
+            )
+            // Never auto-centre on a point outside the drawing:
+            // that throws the drawing off-screen entirely.
+            if (vis is GpsVisibility.OffScreen) centerOnGps()
+        }
+    }
+
+    fun screenToDrawing(offset: Offset): Pt =
+        currentView().screenToDrawing(offset.x.toDouble(), offset.y.toDouble())
+
+    fun snapped(p: Pt): Pt {
+        val d = drawing ?: return p
+        if (!snapOn || d.vector == null) return p
+        val threshold = 16.0 / viewScale
+        // Spatial index keeps snapping fast on very-large-drawing drawings.
+        val index = vectorIndex?.takeIf { vectorIndexFp == d.fingerprint }
+        val candidates = if (index != null) {
+            index.query(
+                Bounds(
+                    p.x - threshold, p.y - threshold,
+                    p.x + threshold, p.y + threshold,
+                ),
+            ).map { index.entities[it] }
+        } else {
+            d.vector.entities
+        }
+        val visible = candidates.filter { layerVisible[it.layer] != false }
+        return Measure.snap(visible, p, threshold) ?: p
+    }
+
+    fun onTap(offset: Offset) {
+        val raw = screenToDrawing(offset)
+        val p = snapped(raw)
+        when (mode) {
+            Mode.INSPECT -> inspectPt = p
+            Mode.DISTANCE, Mode.AREA -> measurePts.add(p)
+            Mode.EXTRACT -> {
+                extracted.add(ExtractedPoint("P${extracted.size + 1}", p))
+                saveState()
+            }
+            Mode.CALIBRATE -> {
+                val slot = calDrawing.indexOfFirst { it == null }
+                if (slot >= 0) calDrawing[slot] = p
+                else toast("النقط الثلاث ممتلئة؛ امسح واحدة أولًا")
+            }
+        }
+    }
+
+    fun metresPerDrawingUnit(): Double? {
+        calibration?.let { return it.scale() }
+        return drawing?.vector?.let { DxfParser.metresPerUnit(it.insUnits) }
+    }
+
+    // Plain-language GPS-dot state: accuracy alone showing while
+    // no dot is visible (v0.1.6 report) must always be explained.
+    val gpsBanner: String? = run {
+        val d = drawing
+        when {
+            d == null -> null
+            calibration == null ->
+                "📍 موقعك مش هيظهر على اللوحة لسه: اللوحة مش مربوطة " +
+                    "بالموقع. دوس «اربط اللوحة» وعاير بـ3 نقط أو اكتب " +
+                    "إزاحة الحزام الأحمر. دقة GPS 3–10م، مش بديل توتال ستيشن."
+            location == null && tracking ->
+                "📍 جارٍ تحديد موقعك… النقطة الزرقا هتظهر أول ما ييجي موقع حي."
+            location == null ->
+                "📍 GPS متوقف: دوس «حدّد مكاني» تحت عشان النقطة الزرقا تظهر."
+            else -> {
+                val p = gpsDrawingPt
+                val vis = if (p == null) {
+                    null
+                } else {
+                    gpsVisibility(
+                        p, d.bounds,
+                        currentView(),
+                        canvasW.toDouble(), canvasH.toDouble(),
+                    )
+                }
+                when (vis) {
+                    is GpsVisibility.OutsideDrawing -> {
+                        val distM = vis.distanceUnits *
+                            (calibration?.scale() ?: 1.0)
+                        val distText = if (distM >= 1000) {
+                            "${"%.1f".format(distM / 1000)} كم"
+                        } else {
+                            "${"%.0f".format(distM)}م"
+                        }
+                        "📍 موقعك بره حدود اللوحة بحوالي " +
+                            "$distText — السهم على طرف " +
+                            "الشاشة بيوريك الاتجاه، ودوس «حدّد مكاني» " +
+                            "للتوسيط عليه. لو انت واقف جوه الموقع فعلًا " +
+                            "يبقى الربط/المعايرة محتاج مراجعة."
+                    }
+                    is GpsVisibility.OffScreen ->
+                        "📍 موقعك على اللوحة بس بره الشاشة دلوقتي — " +
+                            "السهم على الطرف بيوريك الاتجاه، أو دوس " +
+                            "«حدّد مكاني» للتوسيط عليه."
+                    else -> null
+                }
+            }
+        }
+    }
+
+    var statusExpanded by remember { mutableStateOf(false) }
+    var bannerExpanded by remember { mutableStateOf(false) }
+    val layoutDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val panelSlide = if (layoutDir == androidx.compose.ui.unit.LayoutDirection.Rtl) 1 else -1
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(Navy)
+            .statusBarsPadding().navigationBarsPadding(),
+    ) {
+        // Compact top bar (Direction B): title + tie state, open action.
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .background(NavyPanelSolid)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "أنا فين؟",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    if (drawing != null) calibrationNote
+                    else "موقعك بالـGPS على لوحة الأوتوكاد • معالجة محلية",
+                    fontSize = 12.sp,
+                    color = Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Button(
+                onClick = { openLauncher.launch(arrayOf("*/*")) },
+                enabled = !busy,
+                modifier = Modifier.height(48.dp)
+                    .semantics { contentDescription = "افتح لوحة" },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Teal, contentColor = Color.White,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            ) {
+                RailIcon("folder", Color.White, Modifier.height(20.dp).width(20.dp))
+                Text(
+                    "  افتح لوحة",
+                    maxLines = 1, softWrap = false, fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        // Update banner (in-app only, dismissible).
+        val upd = updateInfo
+        if (upd != null && !updateDismissed) {
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(Color(0xFF0B3A4A))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "في تحديث جديد: v${upd.version}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Pale,
+                        maxLines = 1,
+                    )
+                    Text(
+                        updateState
+                            ?: "هيتثبت فوق نسختك ويحافظ على المعايرة والإعدادات",
+                        fontSize = 12.sp,
+                        color = Muted,
+                        maxLines = 2,
+                    )
+                }
+                Button(
+                    onClick = { downloadUpdate() },
+                    enabled = !updateBusy,
+                    modifier = Modifier.height(48.dp)
+                        .semantics { contentDescription = "نزّل التحديث وثبّته" },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Teal, contentColor = Color.White,
+                    ),
+                    contentPadding = PaddingValues(
+                        horizontal = 14.dp, vertical = 0.dp,
+                    ),
+                ) {
+                    Text(
+                        if (updateBusy) "جاري…" else "نزّل وثبّت",
+                        maxLines = 1, softWrap = false, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Chip("بعدين") { updateDismissed = true }
+            }
+        }
+        // One-line warning strip; tap expands the full explanation.
+        if (gpsBanner != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(Color(0xFF3A2E05))
+                    // Expose the full banner text to accessibility:
+                    // the clickable merge otherwise hides it from
+                    // screen readers (and UiAutomator).
+                    .clickable { bannerExpanded = !bannerExpanded }
+                    .semantics { contentDescription = gpsBanner }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("⚠", color = Amber, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        gpsBanner,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 14.sp,
+                        color = Amber,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = if (bannerExpanded) 6 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (bannerExpanded) "▴" else "▾",
+                        color = Amber, fontSize = 14.sp,
+                    )
+                }
+                if (bannerExpanded && calibration == null) {
+                    Chip("اربط اللوحة بموقعك") {
+                        showLayers = false
+                        showTools = true
+                    }
+                }
+            }
+        }
+        // Viewer: drawing dominates; rail + panels float over it.
+        Box(
+            modifier = Modifier.fillMaxWidth().weight(1f)
+                .background(Navy),
+        ) {
+            val density = LocalDensity.current
+            Canvas(
+                modifier = Modifier.fillMaxSize()
+                    // One detector for tap + one-finger pan + pinch.
+                    // Two competing detectors (transform + tap) and
+                    // centroid jumps when a finger is added/lifted
+                    // made pan unreliable and zoom throw the drawing
+                    // elsewhere (v0.1.6 report). Here: pan follows
+                    // the finger exactly, pinch is anchored at the
+                    // centroid (core ViewTransform, unit-tested), and
+                    // a pointer-count change only resets the baseline
+                    // without moving the view.
+                    .pointerInput(mode, drawing, snapOn) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var prev = mapOf(down.id to down.position)
+                            val downPos = down.position
+                            val downTime = down.uptimeMillis
+                            var moved = false
+                            var multi = false
+                            var totalPan = Offset.Zero
+                            var totalZoom = 1f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) {
+                                    val up = event.changes
+                                        .firstOrNull { it.id == down.id }
+                                    if (!multi && !moved && up != null &&
+                                        up.uptimeMillis - downTime < 400
+                                    ) {
+                                        onTap(up.position)
+                                    }
+                                    break
+                                }
+                                val cur = pressed.associate { it.id to it.position }
+                                if (cur.keys != prev.keys) {
+                                    // Finger added/lifted: reset the
+                                    // baseline, move nothing.
+                                    if (cur.size > 1) multi = true
+                                    prev = cur
+                                    continue
+                                }
+                                if (cur.size == 1) {
+                                    val id = cur.keys.first()
+                                    val delta = cur.getValue(id) - prev.getValue(id)
+                                    if (!moved &&
+                                        (cur.getValue(id) - downPos)
+                                            .getDistance() >
+                                        viewConfiguration.touchSlop
+                                    ) {
+                                        moved = true
+                                    }
+                                    if (moved && delta != Offset.Zero) {
+                                        val v = currentView().pannedBy(
+                                            delta.x.toDouble(),
+                                            delta.y.toDouble(),
+                                        )
+                                        viewOx = v.ox
+                                        viewOy = v.oy
+                                        totalPan += delta
+                                        followGps = false
+                                        pressed.forEach { it.consume() }
+                                    }
+                                } else {
+                                    multi = true
+                                    moved = true
+                                    val prevCentroid = centroidOf(prev.values)
+                                    val curCentroid = centroidOf(cur.values)
+                                    val prevSpan = spanOf(prev.values, prevCentroid)
+                                    val curSpan = spanOf(cur.values, curCentroid)
+                                    val zoom = if (prevSpan > 0f) {
+                                        curSpan / prevSpan
+                                    } else {
+                                        1f
+                                    }
+                                    val pan = curCentroid - prevCentroid
+                                    val v = currentView().zoomedAt(
+                                        prevCentroid.x.toDouble(),
+                                        prevCentroid.y.toDouble(),
+                                        pan.x.toDouble(),
+                                        pan.y.toDouble(),
+                                        zoom.toDouble(),
+                                    )
+                                    viewScale = v.scale
+                                    viewOx = v.ox
+                                    viewOy = v.oy
+                                    totalPan += pan
+                                    totalZoom *= zoom
+                                    followGps = false
+                                    pressed.forEach { it.consume() }
+                                }
+                                prev = cur
+                            }
+                            if (moved) {
+                                DiagLog.log(
+                                    context,
+                                    "gesture: panPx=" +
+                                        totalPan.getDistance().toInt() +
+                                        " zoom=" + "%.2f".format(totalZoom),
+                                )
+                            }
+                        }
+                    },
+            ) {
+                canvasW = size.width
+                canvasH = size.height
+                // Subtle blueprint grid behind the CAD lines.
+                val grid = Color(0xFF12314A)
+                var gx = 0f
+                while (gx <= size.width) {
+                    drawLine(grid, Offset(gx, 0f), Offset(gx, size.height), 1f)
+                    gx += 56f
+                }
+                var gy = 0f
+                while (gy <= size.height) {
+                    drawLine(grid, Offset(0f, gy), Offset(size.width, gy), 1f)
+                    gy += 56f
+                }
+                val d = drawing ?: return@Canvas
+                val vt = currentView()
+                fun sp(x: Double, y: Double): Offset {
+                    val q = vt.drawingToScreen(Pt(x, y))
+                    return Offset(q.x.toFloat(), q.y.toFloat())
+                }
+
+                // Satellite tiles under the drawing (optional, online).
+                val cal = calibration
+                if (satelliteOn && cal != null) {
+                    drawSatellite(
+                        cal, viewScale, viewOx, viewOy, viewRot,
+                        size.width, size.height,
+                        tileCache,
+                        onTileZoom = { z ->
+                            if (z != lastSatZoom[0]) {
+                                lastSatZoom[0] = z
+                                DiagLog.log(context, "satellite: z=$z")
+                            }
+                        },
+                    ) { key, z, tx, ty ->
+                        fetchTile(context, key, z, tx, ty, tileCache)
+                    }
+                }
+
+                val alpha = if (satelliteOn) drawingAlpha else 1f
+                d.bitmap?.let { bmp ->
+                    drawIntoCanvas { canvas ->
+                        val matrix = Matrix()
+                        val src = floatArrayOf(
+                            0f, 0f, bmp.width.toFloat(), 0f, 0f, bmp.height.toFloat(),
+                        )
+                        val d1 = sp(0.0, bmp.height.toDouble())
+                        val d2 = sp(bmp.width.toDouble(), bmp.height.toDouble())
+                        val d3 = sp(0.0, 0.0)
+                        val dst = floatArrayOf(
+                            d1.x, d1.y, d2.x, d2.y, d3.x, d3.y,
+                        )
+                        matrix.setPolyToPoly(src, 0, dst, 0, 3)
+                        val paint = Paint().apply { this.alpha = (alpha * 255).toInt() }
+                        canvas.nativeCanvas.drawBitmap(bmp, matrix, paint)
+                    }
+                }
+                // Vector drawing: one pre-rasterised bitmap, transformed
+                // by the gesture. Entity geometry is never drawn on the
+                // main thread (a very large number of entities per frame caused an ANR).
+                rendered?.takeIf { it.fingerprint == d.fingerprint }?.let { r ->
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawBitmap(
+                            r.bitmap,
+                            r.matrix(viewScale, viewOx, viewOy, viewRot),
+                            null,
+                        )
+                    }
+                }
+
+                // Measure polyline
+                if (measurePts.size >= 2) {
+                    val path = Path()
+                    measurePts.forEachIndexed { idx, p ->
+                        val q = sp(p.x, p.y)
+                        if (idx == 0) path.moveTo(q.x, q.y)
+                        else path.lineTo(q.x, q.y)
+                    }
+                    if (mode == Mode.AREA && measurePts.size >= 3) path.close()
+                    drawPath(path, Amber, style = Stroke(width = 2.5f))
+                }
+                measurePts.forEach {
+                    drawCircle(Amber, 5f, sp(it.x, it.y))
+                }
+                extracted.forEach {
+                    drawCircle(Color(0xFF34C759), 5f, sp(it.drawing.x, it.drawing.y))
+                }
+                calDrawing.filterNotNull().forEach {
+                    drawCircle(Color(0xFFBF5AF2), 7f, sp(it.x, it.y))
+                }
+                inspectPt?.let {
+                    drawCircle(Color(0xFF32ADE6), 6f, sp(it.x, it.y))
+                }
+                // GPS point + accuracy circle
+                calDrawing.forEachIndexed { i, pt ->
+                    if (pt != null) {
+                        val q = sp(pt.x, pt.y)
+                        drawCircle(Color(0xFFFF9500), 11f, q)
+                        drawContext.canvas.nativeCanvas.drawText(
+                            "${i + 1}", q.x - 4f, q.y + 5f,
+                            android.graphics.Paint().apply {
+                                color = android.graphics.Color.BLACK
+                                textSize = 26f
+                                isFakeBoldText = true
+                            },
+                        )
+                    }
+                }
+                val gps = gpsDrawingPt
+                val loc = location
+                if (gps != null && loc != null && calibration != null) {
+                    val radiusM = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 10.0
+                    val radiusPx = (radiusM / calibration!!.scale() * viewScale).toFloat()
+                    val centre = sp(gps.x, gps.y)
+                    val stale = (locationAgeSec() ?: 0) > 15
+                    val marker = if (stale) Color.Gray else GpsBlue
+                    val vis = gpsVisibility(
+                        gps, d.bounds, currentView(),
+                        size.width.toDouble(), size.height.toDouble(),
+                    )
+                    if (vis is GpsVisibility.OnScreen) {
+                        val ring = radiusPx.coerceAtLeast(26f)
+                        drawCircle(Color(0x3322D3EE), ring, centre)
+                        drawCircle(Cyan, ring, centre, style = Stroke(2.5f))
+                        // Crosshair ticks through the accuracy circle.
+                        val tick = ring + 14f
+                        drawLine(Cyan, Offset(centre.x - tick, centre.y), Offset(centre.x - 14f, centre.y), 2.5f)
+                        drawLine(Cyan, Offset(centre.x + 14f, centre.y), Offset(centre.x + tick, centre.y), 2.5f)
+                        drawLine(Cyan, Offset(centre.x, centre.y - tick), Offset(centre.x, centre.y - 14f), 2.5f)
+                        drawLine(Cyan, Offset(centre.x, centre.y + 14f), Offset(centre.x, centre.y + tick), 2.5f)
+                        drawCircle(marker, 12f, centre)
+                        drawCircle(Color.White, 12f, centre, style = Stroke(3f))
+                        drawCircle(Color.White, 4f, centre)
+                    } else {
+                        // Dot is off-screen or outside the drawing:
+                        // never leave the user hunting for it. Draw a
+                        // marker pinned to the screen edge with an
+                        // arrow toward the real position; the banner
+                        // explains and «حدّد مكاني» centres on it.
+                        val (edgeX, edgeY) = when (vis) {
+                            is GpsVisibility.OffScreen -> vis.edgeX to vis.edgeY
+                            is GpsVisibility.OutsideDrawing -> vis.edgeX to vis.edgeY
+                            GpsVisibility.OnScreen -> 0.0 to 0.0
+                        }
+                        val edge = Offset(edgeX.toFloat(), edgeY.toFloat())
+                        val dir = centre - edge
+                        val len = dir.getDistance().coerceAtLeast(1f)
+                        val unit = Offset(dir.x / len, dir.y / len)
+                        val tip = edge + unit * 30f
+                        val perp = Offset(-unit.y, unit.x)
+                        drawCircle(marker, 16f, edge)
+                        drawCircle(Color.White, 16f, edge, style = Stroke(3f))
+                        drawCircle(Color.White, 5f, edge)
+                        val arrow = Path().apply {
+                            moveTo(tip.x, tip.y)
+                            lineTo(
+                                (edge + perp * 12f).x,
+                                (edge + perp * 12f).y,
+                            )
+                            lineTo(
+                                (edge - perp * 12f).x,
+                                (edge - perp * 12f).y,
+                            )
+                            close()
+                        }
+                        drawPath(arrow, Cyan)
+                    }
+                }
+                if (satelliteOn) {
+                    drawIntoCanvas { canvas ->
+                        val paint = Paint().apply {
+                            color = android.graphics.Color.WHITE
+                            textSize = 28f
+                            setShadowLayer(4f, 0f, 0f, android.graphics.Color.BLACK)
+                        }
+                        canvas.nativeCanvas.drawText(
+                            "Powered by Esri", 12f, size.height - 12f, paint,
+                        )
+                    }
+                }
+                @Suppress("UNUSED_EXPRESSION")
+                density
+            }
+            // Status: one slim expandable line, never eating the drawing.
+            Column(
+                modifier = Modifier.align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, end = 86.dp, top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(NavyPanel, RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFF1E4A66), RoundedCornerShape(12.dp))
+                        .clickable { statusExpanded = !statusExpanded }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.height(18.dp).width(18.dp),
+                            color = Cyan,
+                        )
+                    }
+                    Text(
+                        status,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 13.sp,
+                        color = Pale,
+                        maxLines = if (statusExpanded || showDiagShare) 5 else 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (busy && pendingDwg != null) {
+                        Chip("إلغاء التحويل") {
+                            pendingDwg = null
+                            busy = false
+                            status = "اتلغى تحويل DWG."
+                        }
+                    }
+                }
+                if (showDiagShare) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip("شارك سجل التشخيص") { shareDiag() }
+                        Chip("انسخ السجل") { copyDiag() }
+                        Chip("احفظ السجل كملف") {
+                            saveDiagLauncher.launch("site-drawing-gps-diagnostics.txt")
+                        }
+                    }
+                }
+            }
+            // Side tool rail (end side: left in RTL, as in mockup B).
+            Column(
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .padding(end = 8.dp)
+                    .background(NavyPanel, RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0xFF1E4A66), RoundedCornerShape(16.dp))
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                RailItem("target", "مكاني", "حدّد مكاني", selected = tracking) {
+                    when {
+                        // Second tap while following: stop for real
+                        // (updates removed, resume won't restart).
+                        tracking && followGps -> {
+                            stopTracking(userInitiated = true)
+                            toast("اتقفل التتبع وGPS؛ دوس «مكاني» تاني للتشغيل")
+                        }
+                        tracking -> {
+                            followGps = true
+                            centerOnGps()
+                        }
+                        else -> {
+                            followGps = true
+                            when {
+                                gpsDrawingPt != null -> centerOnGps()
+                                calibration == null && drawing != null ->
+                                    toast("اللوحة مش مربوطة بالموقع لسه؛ دوس «اربط اللوحة بموقعك» في التنبيه فوق")
+                                location != null && drawing == null ->
+                                    toast("افتح لوحة الأول عشان موقعك يظهر عليها")
+                            }
+                            if (hasFine() || hasCoarse()) {
+                                startTracking()
+                            } else {
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+                RailItem(
+                    "satellite", "قمر",
+                    if (satelliteOn) "قمر صناعي ✓" else "قمر صناعي",
+                    selected = satelliteOn,
+                ) {
+                    satelliteOn = !satelliteOn
+                    DiagLog.log(context, "satellite: on=$satelliteOn")
+                    if (satelliteOn) {
+                        toast(
+                            if (calibration == null) {
+                                "القمر الصناعي شغال، بس هيظهر تحت اللوحة " +
+                                    "بعد ربطها بالموقع. بيحتاج إنترنت وبيكشف " +
+                                    "موقعًا تقريبيًا لمزوّد البلاطات"
+                            } else {
+                                "القمر الصناعي شغال تحت اللوحة (يحتاج إنترنت)"
+                            },
+                        )
+                    }
+                }
+                RailItem("layers", "طبقات", "الطبقات", selected = showLayers) {
+                    showLayers = !showLayers
+                    if (showLayers) showTools = false
+                }
+                RailItem(
+                    "ruler", "قياس", "قياس",
+                    selected = mode == Mode.DISTANCE || mode == Mode.AREA,
+                ) {
+                    // Tap again turns measure OFF (v0.2.0 report:
+                    // it cycled distance/area forever). Distance
+                    // vs area lives in Tools touch modes.
+                    if (mode == Mode.DISTANCE || mode == Mode.AREA) {
+                        mode = Mode.INSPECT
+                        measurePts.clear()
+                        toast("اتقفل وضع القياس")
+                    } else {
+                        mode = Mode.DISTANCE
+                        toast("وضع قياس مسافة: دوس على اللوحة لإضافة نقط، ودوس «قياس» تاني للقفل")
+                    }
+                }
+                RailItem(
+                    "compass", "بوصلة",
+                    if (headingUp) "بوصلة ✓" else "بوصلة",
+                    selected = headingUp,
+                ) {
+                    if (headingUp) {
+                        headingUp = false
+                        val v = currentView().withRotation(
+                            0.0, canvasW.toDouble() / 2, canvasH.toDouble() / 2,
+                        )
+                        viewOx = v.ox
+                        viewOy = v.oy
+                        viewRot = 0.0
+                        toast("رجعت اللوحة ثابتة على الشمال")
+                    } else {
+                        headingUp = true
+                        toast(
+                            "وضع البوصلة: اللوحة هتلف مع اتجاهك. " +
+                                "قرب الحديد والتسليح البوصلة بتغلط، " +
+                                "عايرها بحركة شكل 8",
+                        )
+                    }
+                }
+                RailItem("fit", "ملاءمة", "ملاءمة الشاشة", selected = false) {
+                    drawing?.let { fitView(it) }
+                }
+                RailItem("tools", "أدوات", "الأدوات", selected = showTools) {
+                    showTools = !showTools
+                    if (showTools) showLayers = false
+                }
+            }
+            // North indicator: shows current rotation in compass
+            // mode; tap returns to north-up.
+            if (headingUp || viewRot != 0.0) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 88.dp, bottom = 10.dp)
+                        .background(NavyPanel, RoundedCornerShape(28.dp))
+                        .border(1.dp, Cyan, RoundedCornerShape(28.dp))
+                        .clickable {
+                            headingUp = false
+                            val v = currentView().withRotation(
+                                0.0,
+                                canvasW.toDouble() / 2,
+                                canvasH.toDouble() / 2,
+                            )
+                            viewOx = v.ox
+                            viewOy = v.oy
+                            viewRot = 0.0
+                            toast("رجعت اللوحة ثابتة على الشمال")
+                        }
+                        .semantics {
+                            contentDescription = "الشمال — دوس للرجوع لوضع الشمال"
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "⬆",
+                        color = Color(0xFFFF453A),
+                        fontSize = 20.sp,
+                        modifier = Modifier.rotate(viewRot.toFloat()),
+                    )
+                    Text("ش", color = Pale, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+            // Current mode / measure readout pill.
+            if (drawing != null) {
+                val mpuNow = metresPerDrawingUnit()
+                val pillText = buildString {
+                    append("الوضع: ${mode.label}")
+                    if (measurePts.size >= 2) {
+                        val lenUnits = Measure.polylineLength(
+                            measurePts, mode == Mode.AREA,
+                        )
+                        append(
+                            if (mpuNow != null) {
+                                " • ${"%.2f".format(lenUnits * mpuNow)} م"
+                            } else {
+                                " • ${"%.2f".format(lenUnits)} وحدة"
+                            },
+                        )
+                        if (mode == Mode.AREA && measurePts.size >= 3 && mpuNow != null) {
+                            append(
+                                " • ${"%.1f".format(Measure.polygonArea(measurePts) * mpuNow * mpuNow)} م²",
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 10.dp)
+                        .background(NavyPanel, RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF1E4A66), RoundedCornerShape(20.dp))
+                        .clickable {
+                            showLayers = false
+                            showTools = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(pillText, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+            }
+            if (rendering && drawing?.vector != null) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = 56.dp)
+                        .background(NavyPanel, RoundedCornerShape(20.dp))
+                        .border(1.dp, Cyan, RoundedCornerShape(20.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.height(18.dp).width(18.dp), color = Cyan,
+                    )
+                    Text("جاري رسم اللوحة…", fontSize = 14.sp)
+                }
+            }
+            if (drawing == null) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center)
+                        .padding(start = 24.dp, end = 96.dp)
+                        .background(NavyPanel, RoundedCornerShape(20.dp))
+                        .border(1.dp, Color(0xFF2B5878), RoundedCornerShape(20.dp))
+                        .padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("لا لوحة مفتوحة بعد", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(
+                        "افتح لوحة DWG أو DXF أو PDF أو صورة من ملفات الجهاز. " +
+                            "اللوحة تُعالج على جهازك ولا تُرفع لأي مكان.",
+                        color = Muted,
+                        fontSize = 14.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Button(
+                        onClick = { openLauncher.launch(arrayOf("*/*")) },
+                        enabled = !busy,
+                        modifier = Modifier.height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Teal, contentColor = Color.White,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            "افتح لوحة", maxLines = 1, softWrap = false,
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("عينة", enabled = !busy) { openSample() }
+                        if (lastDrawingUri != null) {
+                            Chip("آخر لوحة", enabled = !busy) {
+                                openUri(Uri.parse(lastDrawingUri))
+                            }
+                        }
+                    }
+                }
+            }
+            // Sliding layers panel.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showLayers,
+                modifier = Modifier.align(Alignment.TopStart).fillMaxHeight(),
+                enter = androidx.compose.animation.slideInHorizontally { panelSlide * it } +
+                    androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.slideOutHorizontally { panelSlide * it } +
+                    androidx.compose.animation.fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxHeight()
+                        .fillMaxWidth(0.82f).widthIn(max = 340.dp)
+                        .background(NavyPanelSolid)
+                        .border(1.dp, Color(0xFF1E4A66))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "الطبقات", fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp, modifier = Modifier.weight(1f),
+                        )
+                        Chip("إغلاق") { showLayers = false }
+                    }
+                    val vector = drawing?.vector
+                    if (vector == null) {
+                        Text("لا طبقات (صورة/PDF أو لا لوحة).", color = Muted)
+                    } else {
+                        OutlinedTextField(
+                            value = layerSearch,
+                            onValueChange = { layerSearch = it; layerLimit = 200 },
+                            label = { Text("ابحث عن طبقة") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        val matchingLayers = vector.layers
+                            .filter { it.name.contains(layerSearch, ignoreCase = true) }
+                        Column(
+                            modifier = Modifier.weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            matchingLayers.take(layerLimit).forEach { layer ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .background(
+                                            Color(0xFF102A40),
+                                            RoundedCornerShape(12.dp),
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        layer.name,
+                                        modifier = Modifier.weight(1f),
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    androidx.compose.material3.Switch(
+                                        checked = layerVisible[layer.name] != false,
+                                        onCheckedChange = {
+                                            layerVisible[layer.name] = it
+                                        },
+                                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                                            checkedTrackColor = Teal,
+                                            checkedThumbColor = Color.White,
+                                            uncheckedTrackColor = Color(0xFF33506B),
+                                            uncheckedThumbColor = Pale,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (matchingLayers.size > layerLimit) {
+                                Button(
+                                    onClick = { layerLimit += 200 },
+                                    modifier = Modifier.height(48.dp),
+                                ) { Text("اعرض المزيد من الطبقات") }
+                            }
+                        }
+                        Text(
+                            "عرض ${minOf(layerLimit, matchingLayers.size)} من " +
+                                "${matchingLayers.size} طبقة" +
+                                if (matchingLayers.size > layerLimit) {
+                                    " — ابحث أو اعرض المزيد للوصول للباقي"
+                                } else {
+                                    ""
+                                },
+                            fontSize = 13.sp,
+                            color = Muted,
+                        )
+                    }
+                }
+            }
+            // Sliding tools panel: every secondary control lives here.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTools,
+                modifier = Modifier.align(Alignment.TopStart).fillMaxHeight(),
+                enter = androidx.compose.animation.slideInHorizontally { panelSlide * it } +
+                    androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.slideOutHorizontally { panelSlide * it } +
+                    androidx.compose.animation.fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxHeight()
+                        .fillMaxWidth(0.88f).widthIn(max = 380.dp)
+                        .background(NavyPanelSolid)
+                        .border(1.dp, Color(0xFF1E4A66))
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "الأدوات", fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp, modifier = Modifier.weight(1f),
+                        )
+                        Chip("إغلاق") { showTools = false }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip("عينة", enabled = !busy) { openSample() }
+                        if (lastDrawingUri != null && drawing == null) {
+                            Chip("آخر لوحة", enabled = !busy) {
+                                openUri(Uri.parse(lastDrawingUri))
+                            }
+                        }
+                        Chip("ملاءمة الشاشة") { drawing?.let { fitView(it) } }
+                        Chip("الطبقات", selected = showLayers) {
+                            showTools = false
+                            showLayers = true
+                        }
+                    }
+                    Text("وضع اللمس", fontWeight = FontWeight.Bold)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Mode.entries.forEach { m ->
+                            Chip(m.label, selected = m == mode) {
+                                // Tapping the active mode turns it
+                                // off, back to plain inspect/pan.
+                                mode = if (m == mode && m != Mode.INSPECT) {
+                                    if (m == Mode.DISTANCE || m == Mode.AREA) {
+                                        measurePts.clear()
+                                    }
+                                    Mode.INSPECT
+                                } else {
+                                    m
+                                }
+                            }
+                        }
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip(
+                            if (snapOn) "التقاط أركان ✓" else "التقاط أركان",
+                            selected = snapOn,
+                        ) { snapOn = !snapOn }
+                        Chip("مسح القياس") { measurePts.clear() }
+                        Chip(if (followGps) "تتبع ✓" else "تتبع", selected = followGps) {
+                            followGps = !followGps
+                            toast(
+                                if (followGps) {
+                                    "التتبع شغال: اللوحة هتوسّط على موقعك"
+                                } else {
+                                    "اتقفل التتبع: اللوحة مش هتتحرك مع موقعك"
+                                },
+                            )
+                        }
+                        if (tracking) {
+                            Chip("إيقاف GPS") {
+                                stopTracking(userInitiated = true)
+                                toast("اتقفل GPS والتتبع")
+                            }
+                        }
+                        if (!hasFine()) {
+                            Chip(
+                                if (hasCoarse()) "فعّل الموقع الدقيق"
+                                else "اطلب إذن الموقع",
+                            ) {
+                                permissionAskedThisSession = true
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                // Readouts
+                val mpu = metresPerDrawingUnit()
+                if (measurePts.size >= 2) {
+                    val lenUnits = Measure.polylineLength(measurePts, mode == Mode.AREA)
+                    val areaUnits = if (mode == Mode.AREA) {
+                        Measure.polygonArea(measurePts)
+                    } else 0.0
+                    Text(
+                        buildString {
+                            append("القياس: ${"%.3f".format(lenUnits)} وحدة لوحة")
+                            if (mpu != null) append(" = ${"%.3f".format(lenUnits * mpu)} م")
+                            if (mode == Mode.AREA && measurePts.size >= 3) {
+                                append(" | المساحة: ${"%.3f".format(areaUnits)} وحدة²")
+                                if (mpu != null) {
+                                    val m2 = areaUnits * mpu * mpu
+                                    append(" = ${"%.3f".format(m2)} م² (${"%.4f".format(m2 / 4200.83)} فدان)")
+                                }
+                            }
+                            if (mpu == null) append(" (عاير اللوحة لعرض الأمتار)")
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                inspectPt?.let { p ->
+                    val cal = calibration
+                    val ll = cal?.drawingToLatLon(p.x, p.y)
+                    val en = ll?.let { Geo.latLonToRedBelt(it.lat, it.lon) }
+                    Text(
+                        buildString {
+                            append("نقطة: لوحة (${"%.3f".format(p.x)}, ${"%.3f".format(p.y)})")
+                            if (ll != null) {
+                                append(" | ${"%.7f".format(ll.lat)}, ${"%.7f".format(ll.lon)}")
+                            }
+                            if (en != null) {
+                                append(
+                                    " | حزام أحمر E ${"%.2f".format(en.easting)}" +
+                                        " N ${"%.2f".format(en.northing)}",
+                                )
+                            }
+                            if (cal == null) append(" | عاير لعرض lat/lon والحزام الأحمر")
+                        },
+                    )
+                }
+
+                location?.let { loc ->
+                    val age = locationAgeSec() ?: 0
+                    Text(
+                        "GPS: ${"%.7f".format(loc.latitude)}, ${"%.7f".format(loc.longitude)}" +
+                            (if (loc.hasAccuracy()) " ±${"%.0f".format(loc.accuracy)}م" else "") +
+                            " | عمر الموقع ${age} ثانية" +
+                            if (age > 15) " ⚠️ موقع قديم، مش حي" else "",
+                        color = if (age > 15) Amber else Color.Unspecified,
+                    )
+                }
+
+                // Satellite (optional, online)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(satelliteOn, { satelliteOn = it })
+                    Text("قمر صناعي (يحتاج إنترنت ويكشف موقعًا تقريبيًا لمزوّد البلاطات)")
+                }
+                Chip("افتح موقعي في خرائط خارجية") {
+                    val loc = location
+                    if (loc == null) {
+                        toast("لا موقع GPS بعد")
+                    } else {
+                        val uri = Uri.parse(
+                            "geo:${loc.latitude},${loc.longitude}" +
+                                "?q=${loc.latitude},${loc.longitude}",
+                        )
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                        } catch (_: Exception) {
+                            toast("لا تطبيق خرائط متاح")
+                        }
+                    }
+                }
+                if (satelliteOn) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("شفافية اللوحة")
+                        Slider(
+                            value = drawingAlpha,
+                            onValueChange = { drawingAlpha = it },
+                            valueRange = 0.1f..1f,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                // Satellite disk cache: viewed tiles only.
+                LaunchedEffect(showTools, satelliteOn) {
+                    tileCacheBytes = kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.IO,
+                    ) { tileCacheDir(context).walkTopDown()
+                        .filter { it.isFile }.sumOf { it.length() } }
+                }
+                Text(
+                    "صور القمر المحفوظة على الجهاز: " +
+                        "${"%.1f".format(tileCacheBytes / 1048576.0)} ميجا. " +
+                        "أول مرة تشوف حتة بيحتاج إنترنت، وبعدها الصور " +
+                        "اللي شفتها بتتفتح من الجهاز حتى من غير نت " +
+                        "(لحد 200 ميجا، والأقدم بيتمسح لوحده). تنزيل " +
+                        "منطقة اللوحة كلها مقدمًا مش متاح: شروط مزوّد " +
+                        "الصور بتمنع حصد البلاطات، فالحفظ للي شفته بس.",
+                    fontSize = 13.sp,
+                    color = Muted,
+                )
+                Chip("امسح صور القمر المحفوظة") {
+                    val dir = tileCacheDir(context)
+                    dir.walkTopDown().filter { it.isFile }
+                        .forEach { it.delete() }
+                    tileCache.clear()
+                    tileCacheBytes = 0L
+                    toast("اتمسحت صور القمر المحفوظة")
+                }
+
+                // Calibration
+                Text("المعايرة", fontWeight = FontWeight.Bold)
+                Text("الحالة: $calibrationNote")
+                if (calibration != null) {
+                    // Escape hatch: a stale/wrong saved calibration
+                    // otherwise overrides auto-georeference forever.
+                    Chip("امسح المعايرة وأعد الربط التلقائي") {
+                        calibration = null
+                        calibrationNote = "لا معايرة بعد"
+                        val d = drawing
+                        if (d != null && boundsLookLikeRedBelt(d.bounds)) {
+                            Calibration.fromRedBeltOffset(
+                                0.0, 0.0,
+                                (d.bounds.minX + d.bounds.maxX) / 2,
+                                (d.bounds.minY + d.bounds.maxY) / 2,
+                            )?.let { cal ->
+                                calibration = cal
+                                calibrationNote =
+                                    "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
+                            }
+                        }
+                        DiagLog.log(
+                            context,
+                            "calibration: reset source=" +
+                                if (calibration != null) "auto-redbelt" else "none",
+                        )
+                        saveState()
+                        toast(
+                            if (calibration != null) {
+                                "اتمسحت المعايرة القديمة واتربطت اللوحة تلقائيًا"
+                            } else {
+                                "اتمسحت المعايرة؛ عاير اللوحة من جديد"
+                            },
+                        )
+                    }
+                }
+                Text(
+                    "طريقة 3 نقط: اختر وضع «معايرة» ودوس 3 نقط معروفة على اللوحة، " +
+                        "ثم اكتب lat/lon كل نقطة أو سجّل GPS الحالي وانت واقف عندها.",
+                    fontSize = 13.sp,
+                )
+                for (i in 0..2) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "نقطة ${i + 1}: " + (calDrawing[i]?.let {
+                                "(${"%.2f".format(it.x)}, ${"%.2f".format(it.y)})"
+                            } ?: "لسه ما اخترتهاش على اللوحة"),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = calLat[i],
+                                onValueChange = { calLat[i] = it },
+                                label = { Text("lat") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = calLon[i],
+                                onValueChange = { calLon[i] = it },
+                                label = { Text("lon") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Chip("GPS الحالي") {
+                                val loc = freshLocation()
+                                if (loc == null) {
+                                    if (location == null) toast("شغّل GPS الأول")
+                                } else {
+                                    calLat[i] = "%.7f".format(loc.latitude)
+                                    calLon[i] = "%.7f".format(loc.longitude)
+                                }
+                            }
+                            Chip("مسح النقطة") { calDrawing[i] = null }
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        val pts = calDrawing.filterNotNull()
+                        val ground = (0..2).map {
+                            val lat = parseNum(calLat[it])
+                            val lon = parseNum(calLon[it])
+                            if (lat == null || lon == null) null else LatLon(lat, lon)
+                        }
+                        if (pts.size < 3 || ground.any { it == null }) {
+                            toast("كمّل 3 نقط لوحة و3 إحداثيات")
+                        } else {
+                            val cal = Calibration.fromLatLon(pts, ground.filterNotNull())
+                            if (cal == null) {
+                                toast("إحداثيات غير صالحة أو نقط شبه مستقيمة/متبدلة؛ راجع lat/lon واختر نقطًا متباعدة")
+                            } else {
+                                calibration = cal
+                                calibrationNote =
+                                    "معايرة 3 نقط محفوظة (مقياس ${"%.3f".format(cal.scale())} م/وحدة). " +
+                                        "الخطأ الصفري رياضي ولا يقيس الجودة؛ تحقق بنقطة رابعة معلومة."
+                                saveState()
+                                toast("اتحفظت المعايرة على الجهاز")
+                            }
+                        }
+                    },
+                ) { Text("طبّق معايرة 3 نقط") }
+                Text(
+                    "أو ربط حزام أحمر: لو إحداثيات اللوحة شبكة محلية مزاحة عن " +
+                        "الحزام الأحمر المصري، اكتب الإزاحة E/N التي تُضاف لإحداثيات اللوحة.",
+                    fontSize = 13.sp,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = offsetE, onValueChange = { offsetE = it },
+                        label = { Text("إزاحة E") }, modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = offsetN, onValueChange = { offsetN = it },
+                        label = { Text("إزاحة N") }, modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    Button(
+                        onClick = {
+                            val e = parseNum(offsetE)
+                            val n = parseNum(offsetN)
+                            if (e == null || n == null) {
+                                toast("اكتب إزاحة E وN رقمية")
+                            } else {
+                                val b = drawing?.bounds
+                                val cal = Calibration.fromRedBeltOffset(
+                                    e, n,
+                                    b?.let { (it.minX + it.maxX) / 2 } ?: 0.0,
+                                    b?.let { (it.minY + it.maxY) / 2 } ?: 0.0,
+                                )
+                                if (cal == null) toast("تعذر بناء الربط")
+                                else {
+                                    calibration = cal
+                                    calibrationNote =
+                                        "ربط حزام أحمر بإزاحة E=$e N=$n (يحتاج نقطة تحقق)"
+                                    saveState()
+                                    toast("اتحفظ الربط على الجهاز")
+                                }
+                            }
+                        },
+                    ) { Text("اربط") }
+                }
+
+                // Extracted points + CSV
+                Text("النقط المستخرجة (${extracted.size})", fontWeight = FontWeight.Bold)
+                extracted.take(50).forEach { p ->
+                    val ll = calibration?.drawingToLatLon(p.drawing.x, p.drawing.y)
+                    Text(
+                        "${p.label}: (${"%.3f".format(p.drawing.x)}, ${"%.3f".format(p.drawing.y)})" +
+                            (ll?.let { " | ${"%.7f".format(it.lat)}, ${"%.7f".format(it.lon)}" } ?: ""),
+                        fontSize = 13.sp,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { csvLauncher.launch("points.csv") },
+                        enabled = extracted.isNotEmpty(),
+                    ) { Text("تصدير CSV") }
+                    OutlinedButton(
+                        onClick = {
+                            extracted.clear()
+                            saveState()
+                        },
+                    ) { Text("مسح النقط") }
+                }
+
+                // Checkpoints
+                Text("نقطة تحقق ميدانية", fontWeight = FontWeight.Bold)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = checkpointLabel,
+                        onValueChange = { checkpointLabel = it },
+                        label = { Text("وصف النقطة (ركن مبنى/دوار…)") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    Button(
+                        onClick = {
+                            val loc = freshLocation()
+                            if (loc == null) {
+                                if (location == null) {
+                                    toast("شغّل GPS الأول واقف عند النقطة")
+                                }
+                            } else {
+                                checkpoints.add(
+                                    Checkpoint(
+                                        checkpointLabel.ifBlank { "نقطة تحقق" },
+                                        loc.latitude, loc.longitude,
+                                        if (loc.hasAccuracy()) loc.accuracy else 0f,
+                                    ),
+                                )
+                                checkpointLabel = ""
+                                saveState()
+                                toast("اتسجلت نقطة التحقق على الجهاز")
+                            }
+                        },
+                    ) { Text("سجّل") }
+                }
+                checkpoints.forEach { c ->
+                    Text(
+                        "${c.label}: ${"%.7f".format(c.lat)}, ${"%.7f".format(c.lon)}" +
+                            if (c.accuracy > 0) " ±${"%.0f".format(c.accuracy)}م" else "",
+                        fontSize = 13.sp,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("شارك سجل التشخيص") { shareDiag() }
+                    Chip("شارك السجل كملف فقط") { shareDiag(fileOnly = true) }
+                    Chip("انسخ السجل") { copyDiag() }
+                    Chip("احفظ السجل كملف") {
+                        saveDiagLauncher.launch(
+                            "site-drawing-gps-diagnostics.txt",
+                        )
+                    }
+                }
+                Text(
+                    "اللوحات والمعايرة ونقاط التحقق على جهازك فقط. القمر الصناعي اختياري " +
+                        "ومغلق افتراضيًا. الإصدار مبدئي للتعرف على المكان، مش لتوقيع الحفر.",
+                    fontSize = 12.sp,
+                    color = Muted,
+                )
+                }
+            }
+        }
+        // Slim bottom status strip: log, scale, GPS accuracy + age.
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .background(NavyPanelSolid)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedButton(
+                onClick = { shareDiag() },
+                modifier = Modifier.height(48.dp)
+                    .semantics { contentDescription = "السجل" },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Pale),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            ) {
+                RailIcon("list", Pale, Modifier.height(18.dp).width(18.dp))
+                Text("  السجل", maxLines = 1, softWrap = false, fontSize = 15.sp)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("المقياس", fontSize = 11.sp, color = Muted, maxLines = 1)
+                val mpuStrip = metresPerDrawingUnit()
+                val densityStrip = LocalDensity.current.density
+                Text(
+                    if (drawing != null && mpuStrip != null && viewScale > 0) {
+                        val denom = (mpuStrip / viewScale) *
+                            (densityStrip * 160.0 / 0.0254)
+                        "\u20661 : ${"%.0f".format(denom)}\u2069"
+                    } else {
+                        "\u20661 : —\u2069"
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val ageNow = locationAgeSec()
+                val gpsOk = location != null && (ageNow ?: 99) <= 15 &&
+                    !(location!!.hasAccuracy() && location!!.accuracy > 25f)
+                Box(
+                    modifier = Modifier.height(12.dp).width(12.dp)
+                        .background(
+                            if (gpsOk) Color(0xFF34C759) else Amber,
+                            RoundedCornerShape(6.dp),
+                        ),
+                )
+                Column {
+                    Text(
+                        when {
+                            tracking && location == null -> "جارٍ التحديد…"
+                            location != null -> {
+                                val loc = location!!
+                                "دقة \u2066±${if (loc.hasAccuracy()) "%.0f".format(loc.accuracy) else "?"}م\u2069"
+                            }
+                            else -> "GPS متوقف"
+                        },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = if (gpsOk) Pale else Amber,
+                    )
+                    Text(
+                        when {
+                            location != null -> {
+                                val age = ageNow ?: 0
+                                "منذ ${age} ث" + if (age > 15) " ⚠️ قديم" else ""
+                            }
+                            tracking -> "استنى موقعًا حيًا"
+                            else -> "دوس «مكاني»"
+                        },
+                        fontSize = 12.sp,
+                        color = Muted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+
+    // DWG conversion runs in its own process (DwgConverterActivity):
+    // an engine/renderer death there returns a cancelled result here
+    // instead of crashing the app the moment a DWG file is picked.
+    val dwgLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingDwg
+        pendingDwg = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        val (name, fp) = pending
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            status = "تم تحويل DWG، جاري قراءة اللوحة…"
+            loadVector(name, fp, "DWG حُوّل محليًا بـLibreDWG.") {
+                java.io.BufferedReader(
+                    java.io.InputStreamReader(
+                        java.io.FileInputStream(DwgIo.output(context)),
+                        Charsets.UTF_8,
+                    ),
+                )
+            }
+        } else {
+            busy = false
+            val message = result.data?.getStringExtra(DwgConverterActivity.EXTRA_ERROR)
+                ?: "توقف محرك التحويل"
+            DiagLog.log(context, "open: stage=dwg-convert failed: $message")
+            showDiagShare = true
+            status = "تعذر قراءة DWG داخل الجهاز ($message). " +
+                "صدّره DXF من الأوتوكاد بـSAVEAS وافتحه هنا، " +
+                "أو شارك سجل التشخيص بالزر اللي تحت الرسالة."
+        }
+    }
+    LaunchedEffect(pendingDwg) {
+        if (pendingDwg != null) {
+            try {
+                dwgLauncher.launch(Intent(context, DwgConverterActivity::class.java))
+            } catch (e: Throwable) {
+                pendingDwg = null
+                busy = false
+                status = "تعذر بدء محرك DWG: ${e.message ?: e.javaClass.simpleName}"
+            }
+        }
+    }
+}
+
+// --- Satellite tiles (Esri World Imagery, optional/online) ---
+// Disk cache holds only tiles the user actually viewed, bounded
+// and expiring (TileCachePolicy). Bulk pre-downloading an area
+// is not offered: Esri's terms forbid systematically harvesting
+// basemap tiles / taking basemap data offline outside Esri
+// Content Packages.
+
+internal fun tileCacheDir(context: Context): java.io.File =
+    java.io.File(context.cacheDir, "satellite-tiles").apply { mkdirs() }
+
+private fun tileFile(context: Context, z: Int, tx: Int, ty: Int) =
+    java.io.File(tileCacheDir(context), "${z}_${tx}_$ty.tile")
+
+private fun evictTileCache(context: Context) {
+    val dir = tileCacheDir(context)
+    val files = dir.listFiles()?.filter { it.isFile } ?: return
+    val entries = files.map {
+        TileCachePolicy.Entry(it.name, it.length(), it.lastModified())
+    }
+    val doomed = TileCachePolicy.evictions(entries).toSet()
+    files.filter { it.name in doomed }.forEach { it.delete() }
+}
+
+private fun fetchTile(
+    context: Context,
+    key: String, z: Int, tx: Int, ty: Int,
+    cache: MutableMap<String, Bitmap>,
+) {
+    if (cache.containsKey(key)) return
+    cache[key] = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) // in-flight marker
+    thread {
+        try {
+            // Cache-first: a viewed tile reopens from the device
+            // with no internet at all.
+            val file = tileFile(context, z, tx, ty)
+            if (file.isFile && TileCachePolicy.isFresh(
+                    file.lastModified(), System.currentTimeMillis(),
+                )
+            ) {
+                val bmp = BitmapFactory.decodeFile(file.absolutePath)
+                if (bmp != null) {
+                    file.setLastModified(System.currentTimeMillis())
+                    cache[key] = bmp
+                    DiagLog.log(context, "satellite: cache hit z=$z")
+                    return@thread
+                }
+                file.delete()
+            }
+            val url = URL(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/" +
+                    "World_Imagery/MapServer/tile/$z/$ty/$tx",
+            )
+            val conn = url.openConnection() as HttpURLConnection
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent", "site-drawing-gps/0.2.0")
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bitmap != null) {
+                try {
+                    file.writeBytes(bytes)
+                    evictTileCache(context)
+                } catch (_: Exception) {
+                }
+                // Compose snapshot map: write from background is tolerated
+                // for this cache; recomposition picks it up on next frame.
+                cache[key] = bitmap
+            } else {
+                cache.remove(key)
+            }
+        } catch (_: Exception) {
+            cache.remove(key)
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
+    cal: Calibration,
+    viewScale: Double,
+    viewOx: Double,
+    viewOy: Double,
+    viewRot: Double,
+    width: Float,
+    height: Float,
+    cache: Map<String, Bitmap>,
+    onTileZoom: (Int) -> Unit = {},
+    requestTile: (String, Int, Int, Int) -> Unit,
+) {
+    // Visible drawing corners -> lat/lon -> tile range.
+    val vt = ViewTransform(viewScale, viewOx, viewOy, viewRot)
+    fun toDrawing(sx: Float, sy: Float): Pt =
+        vt.screenToDrawing(sx.toDouble(), sy.toDouble())
+    val corners = listOf(
+        toDrawing(0f, 0f), toDrawing(width, 0f),
+        toDrawing(0f, height), toDrawing(width, height),
+    ).map { cal.drawingToLatLon(it.x, it.y) }
+    val centre = cal.drawingToLatLon(
+        toDrawing(width / 2, height / 2).x,
+        toDrawing(width / 2, height / 2).y,
+    )
+    // Metres per screen pixel -> tile zoom (256px tiles, equator scale).
+    val metresPerPixel = cal.scale() / viewScale
+    val z = tileZoomFor(metresPerPixel, centre.lat)
+    onTileZoom(z)
+    val n = 2.0.pow(z)
+    fun tileX(lon: Double): Double = (lon + 180.0) / 360.0 * n
+    fun tileY(lat: Double): Double {
+        val rad = lat * Math.PI / 180
+        return (1 - ln(tan(rad) + 1 / cos(rad)) / Math.PI) / 2 * n
+    }
+    fun lonOf(tx: Double): Double = tx / n * 360.0 - 180.0
+    fun latOf(ty: Double): Double {
+        val v = Math.PI * (1 - 2 * ty / n)
+        return Math.atan(sinh(v)) * 180 / Math.PI
+    }
+    val minTx = floor(corners.minOf { tileX(it.lon) }).toInt()
+    val maxTx = floor(corners.maxOf { tileX(it.lon) }).toInt()
+    val minTy = floor(corners.minOf { tileY(it.lat) }).toInt()
+    val maxTy = floor(corners.maxOf { tileY(it.lat) }).toInt()
+    if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 96) return
+    fun sp(x: Double, y: Double): Offset {
+        val q = vt.drawingToScreen(Pt(x, y))
+        return Offset(q.x.toFloat(), q.y.toFloat())
+    }
+    for (tx in minTx..maxTx) {
+        for (ty in minTy..maxTy) {
+            if (ty < 0 || ty >= n.toInt()) continue
+            val wrappedTx = ((tx % n.toInt()) + n.toInt()) % n.toInt()
+            val key = "$z/$wrappedTx/$ty"
+            var bitmap = cache[key]
+            // Source rect within bitmap: full tile, or the quadrant
+            // of the cached parent tile while the sharper tile loads,
+            // so old imagery stays live instead of blank/blurry gaps.
+            var srcX = 0f
+            var srcY = 0f
+            var srcW = 0f
+            var srcH = 0f
+            if (bitmap == null || bitmap.width <= 1) {
+                if (bitmap == null) requestTile(key, z, wrappedTx, ty)
+                if (z > 1) {
+                    val parent = cache["${z - 1}/${wrappedTx / 2}/${ty / 2}"]
+                    if (parent != null && parent.width > 1) {
+                        bitmap = parent
+                        srcW = parent.width / 2f
+                        srcH = parent.height / 2f
+                        srcX = (wrappedTx % 2) * srcW
+                        srcY = (ty % 2) * srcH
+                    }
+                }
+                if (bitmap == null || bitmap.width <= 1) continue
+            }
+            if (srcW == 0f) {
+                srcW = bitmap.width.toFloat()
+                srcH = bitmap.height.toFloat()
+            }
+            // Tile corners in drawing coordinates (NW, NE, SW).
+            val nw = cal.latLonToDrawing(latOf(ty.toDouble()), lonOf(tx.toDouble()))
+            val ne = cal.latLonToDrawing(latOf(ty.toDouble()), lonOf(tx + 1.0))
+            val sw = cal.latLonToDrawing(latOf(ty + 1.0), lonOf(tx.toDouble()))
+            drawIntoCanvas { canvas ->
+                val matrix = Matrix()
+                val src = floatArrayOf(
+                    srcX, srcY, srcX + srcW, srcY, srcX, srcY + srcH,
+                )
+                val dst = floatArrayOf(
+                    sp(nw.x, nw.y).x, sp(nw.x, nw.y).y, sp(ne.x, ne.y).x, sp(ne.x, ne.y).y, sp(sw.x, sw.y).x, sp(sw.x, sw.y).y,
+                )
+                matrix.setPolyToPoly(src, 0, dst, 0, 3)
+                // Filtered scaling: a null paint meant nearest-
+                // neighbour, i.e. blocky pixels when zooming in.
+                canvas.nativeCanvas.drawBitmap(
+                    bitmap, matrix,
+                    Paint(Paint.FILTER_BITMAP_FLAG),
+                )
+            }
+        }
+    }
+}
+
+private fun sinh(x: Double): Double = (Math.exp(x) - Math.exp(-x)) / 2

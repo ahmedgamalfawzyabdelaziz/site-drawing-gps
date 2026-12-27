@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Only the diagnostics share folder is exposed, read-only,
+         via a temporary URI grant when the user shares the log. -->
+    <cache-path name="diagnostics" path="diagnostics-share/" />
+    <!-- Verified update APK, exposed only via temporary grant
+         when the user confirms the in-app update install. -->
+    <cache-path name="update" path="update/" />
+</paths>

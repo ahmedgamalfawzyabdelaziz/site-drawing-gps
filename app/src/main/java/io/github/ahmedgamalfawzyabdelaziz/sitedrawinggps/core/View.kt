@@ -1,0 +1,188 @@
+package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core
+
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * View transform between drawing coordinates and screen pixels:
+ * screen = offset + R(rotationDeg) * (x*scale, -y*scale).
+ * Pure math, unit-tested,
+ * because gesture defects here are invisible in code review: a wrong
+ * sign makes pinch zoom throw the drawing across the screen and a
+ * missing pan term makes one-finger drag do nothing.
+ */
+data class ViewTransform(
+    val scale: Double,
+    val ox: Double,
+    val oy: Double,
+    /** Screen rotation in degrees (heading-up compass mode).
+     *  0 = north-up. Heading-up sets this to -heading so the
+     *  direction the user faces points to the top of the screen. */
+    val rotationDeg: Double = 0.0,
+) {
+    private fun rotate(ux: Double, uy: Double, deg: Double): Pt {
+        val rad = Math.toRadians(deg)
+        val c = cos(rad)
+        val sn = sin(rad)
+        return Pt(ux * c - uy * sn, ux * sn + uy * c)
+    }
+
+    fun drawingToScreen(p: Pt): Pt {
+        val r = rotate(p.x * scale, -p.y * scale, rotationDeg)
+        return Pt(ox + r.x, oy + r.y)
+    }
+
+    fun screenToDrawing(sx: Double, sy: Double): Pt {
+        val u = rotate(sx - ox, sy - oy, -rotationDeg)
+        return Pt(u.x / scale, -u.y / scale)
+    }
+
+    /** One-finger drag: the drawing follows the finger exactly,
+     *  at any rotation (offset is in screen space). */
+    fun pannedBy(dxPx: Double, dyPx: Double): ViewTransform =
+        copy(ox = ox + dxPx, oy = oy + dyPx)
+
+    /**
+     * Pinch: zoom by [zoom] while the centroid also moves by
+     * ([panDxPx], [panDyPx]). The drawing point under the centroid
+     * before the move stays under the (moved) centroid after it, so
+     * the drawing never jumps away from the fingers — also under
+     * compass rotation.
+     */
+    fun zoomedAt(
+        centroidX: Double,
+        centroidY: Double,
+        panDxPx: Double,
+        panDyPx: Double,
+        zoom: Double,
+    ): ViewTransform {
+        val anchor = screenToDrawing(centroidX, centroidY)
+        val newScale = (scale * zoom).coerceIn(1e-6, 1e6)
+        val r = rotate(anchor.x * newScale, -anchor.y * newScale, rotationDeg)
+        return copy(
+            scale = newScale,
+            ox = centroidX + panDxPx - r.x,
+            oy = centroidY + panDyPx - r.y,
+        )
+    }
+
+    fun centeredOn(p: Pt, canvasW: Double, canvasH: Double): ViewTransform {
+        val r = rotate(p.x * scale, -p.y * scale, rotationDeg)
+        return copy(ox = canvasW / 2 - r.x, oy = canvasH / 2 - r.y)
+    }
+
+    /** Change rotation keeping the drawing point currently under
+     *  ([centerX], [centerY]) pinned there, so turning the phone
+     *  rotates the drawing around the screen centre instead of
+     *  swinging it away. */
+    fun withRotation(newRotationDeg: Double, centerX: Double, centerY: Double): ViewTransform {
+        val anchor = screenToDrawing(centerX, centerY)
+        val r = rotate(anchor.x * scale, -anchor.y * scale, newRotationDeg)
+        return copy(
+            rotationDeg = newRotationDeg,
+            ox = centerX - r.x,
+            oy = centerY - r.y,
+        )
+    }
+
+    companion object {
+        fun fit(bounds: Bounds, canvasW: Double, canvasH: Double): ViewTransform {
+            val w = max(bounds.width, 1e-9)
+            val h = max(bounds.height, 1e-9)
+            val s = min(canvasW / w, canvasH / h) * 0.95
+            return ViewTransform(
+                scale = s,
+                ox = canvasW / 2 - (bounds.minX + w / 2) * s,
+                oy = canvasH / 2 + (bounds.minY + h / 2) * s,
+            )
+        }
+    }
+}
+
+/** Normalise an angle to [0, 360). */
+fun normalizeDeg(deg: Double): Double {
+    var d = deg % 360.0
+    if (d < 0) d += 360.0
+    return d
+}
+
+/**
+ * Circular low-pass smoothing for compass headings: raw phone
+ * compass values jitter several degrees, and smoothing across the
+ * 0/360 wrap must take the short way round.
+ */
+fun smoothHeadingDeg(prev: Double, next: Double, alpha: Double): Double {
+    var diff = normalizeDeg(next - prev)
+    if (diff > 180.0) diff -= 360.0
+    return normalizeDeg(prev + diff * alpha.coerceIn(0.0, 1.0))
+}
+
+/** Where the GPS point sits relative to the drawing and the screen. */
+sealed interface GpsVisibility {
+    /** Dot is on screen: draw it at its screen position. */
+    data object OnScreen : GpsVisibility
+
+    /**
+     * Dot is inside the drawing but outside the current viewport.
+     * [edgeX]/[edgeY] is where to draw the direction indicator.
+     */
+    data class OffScreen(val edgeX: Double, val edgeY: Double) : GpsVisibility
+
+    /**
+     * Dot is outside the drawing bounds entirely (wrong calibration,
+     * or the user is not on the drawn area yet). [distanceUnits] is
+     * the drawing-unit distance to the nearest drawing edge.
+     */
+    data class OutsideDrawing(
+        val edgeX: Double,
+        val edgeY: Double,
+        val distanceUnits: Double,
+    ) : GpsVisibility
+}
+
+fun gpsVisibility(
+    gpsDrawingPt: Pt,
+    bounds: Bounds,
+    view: ViewTransform,
+    canvasW: Double,
+    canvasH: Double,
+    edgeMarginPx: Double = 44.0,
+): GpsVisibility {
+    val s = view.drawingToScreen(gpsDrawingPt)
+    val insideDrawing = gpsDrawingPt.x in bounds.minX..bounds.maxX &&
+        gpsDrawingPt.y in bounds.minY..bounds.maxY
+    val onScreen = s.x in 0.0..canvasW && s.y in 0.0..canvasH
+    if (insideDrawing && onScreen) return GpsVisibility.OnScreen
+    val edgeX = s.x.coerceIn(edgeMarginPx, max(edgeMarginPx, canvasW - edgeMarginPx))
+    val edgeY = s.y.coerceIn(edgeMarginPx, max(edgeMarginPx, canvasH - edgeMarginPx))
+    if (insideDrawing) return GpsVisibility.OffScreen(edgeX, edgeY)
+    val dx = when {
+        gpsDrawingPt.x < bounds.minX -> bounds.minX - gpsDrawingPt.x
+        gpsDrawingPt.x > bounds.maxX -> gpsDrawingPt.x - bounds.maxX
+        else -> 0.0
+    }
+    val dy = when {
+        gpsDrawingPt.y < bounds.minY -> bounds.minY - gpsDrawingPt.y
+        gpsDrawingPt.y > bounds.maxY -> gpsDrawingPt.y - bounds.maxY
+        else -> 0.0
+    }
+    return GpsVisibility.OutsideDrawing(edgeX, edgeY, hypot(dx, dy))
+}
+
+/**
+ * True when drawing bounds already look like Egypt Red Belt grid
+ * coordinates (EPSG:22992: false easting 615000, false northing
+ * 810000; real site drawings in Egypt sit within a few hundred km of
+ * that), so the GPS point can be placed with no manual offset. A
+ * local 0-based drawing returns false: its offset cannot be guessed
+ * and must never be faked.
+ */
+fun boundsLookLikeRedBelt(bounds: Bounds): Boolean {
+    val cx = (bounds.minX + bounds.maxX) / 2
+    val cy = (bounds.minY + bounds.maxY) / 2
+    return cx in 250_000.0..950_000.0 && cy in 500_000.0..1_150_000.0 &&
+        bounds.width < 100_000 && bounds.height < 100_000
+}

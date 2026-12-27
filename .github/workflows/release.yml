@@ -1,0 +1,159 @@
+# Site Drawing GPS release pipeline.
+#
+# Unit tests + Android 16 emulator gate on the minified release build,
+# then a signed APK GitHub Release. Signing secrets (required):
+#   SITE_GPS_KEYSTORE_BASE64, SITE_GPS_KEYSTORE_PASSWORD,
+#   SITE_GPS_KEY_ALIAS, SITE_GPS_KEY_PASSWORD
+# CI refuses to publish without them. The workflow uses the gradle
+# binary from gradle/actions/setup-gradle, not ./gradlew.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          gradle-version: "8.9"
+      - name: Unit tests (twice)
+        run: |
+          set -o pipefail
+          { gradle testDebugUnitTest --console=plain && \
+            gradle testDebugUnitTest --console=plain --rerun-tasks; } 2>&1 | tee /tmp/ci.log
+
+      - name: Publish CI status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/status && cd /tmp/status
+          git init -q -b ci-status
+          git config user.name ci && git config user.email ci@localhost
+          { echo "job=${{ github.job }} status=${{ job.status }} sha=${{ github.sha }} ref=${{ github.ref }}"; tail -c 60000 /tmp/ci.log 2>/dev/null || true; } > "${{ github.job }}.txt"
+          git add . && git commit -qm "ci status ${{ github.job }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ci-status:refs/heads/ci-status-${{ github.job }}
+
+  emulator-test:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          gradle-version: "8.9"
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator gate (Android 16, debug build, no signing key)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_atd
+          arch: x86_64
+          profile: pixel_6
+          script: bash -c 'set -o pipefail; gradle connectedDebugAndroidTest --console=plain 2>&1 | tee /tmp/ci.log; rc=${PIPESTATUS[0]}; mkdir -p /tmp/screenshots; adb pull /sdcard/Pictures/sitegps-screenshots/. /tmp/screenshots/ || true; exit $rc'
+
+      - name: Publish CI status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/status && cd /tmp/status
+          git init -q -b ci-status
+          git config user.name ci && git config user.email ci@localhost
+          cp -r /tmp/screenshots . 2>/dev/null || true
+          { echo "job=${{ github.job }} status=${{ job.status }} sha=${{ github.sha }} ref=${{ github.ref }}"; tail -c 60000 /tmp/ci.log 2>/dev/null || true; } > "${{ github.job }}.txt"
+          git add . && git commit -qm "ci status ${{ github.job }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ci-status:refs/heads/ci-status-${{ github.job }}
+
+  build-and-release:
+    runs-on: ubuntu-latest
+    needs: emulator-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          gradle-version: "8.9"
+      - name: Build signed release APK
+        env:
+          SITE_GPS_KEYSTORE_BASE64: ${{ secrets.SITE_GPS_KEYSTORE_BASE64 }}
+          SITE_GPS_KEYSTORE_PASSWORD: ${{ secrets.SITE_GPS_KEYSTORE_PASSWORD }}
+          SITE_GPS_KEY_ALIAS: ${{ secrets.SITE_GPS_KEY_ALIAS }}
+          SITE_GPS_KEY_PASSWORD: ${{ secrets.SITE_GPS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SITE_GPS_KEYSTORE_BASE64" ] || [ -z "$SITE_GPS_KEYSTORE_PASSWORD" ] || \
+             [ -z "$SITE_GPS_KEY_ALIAS" ] || [ -z "$SITE_GPS_KEY_PASSWORD" ]; then
+            echo "Signing secrets missing; refusing to publish unsigned APK." >&2
+            exit 1
+          fi
+          echo "$SITE_GPS_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export SITE_GPS_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          gradle assembleRelease --console=plain 2>&1 | tee /tmp/ci.log
+          VERSION="${GITHUB_REF_NAME#v}"
+          APK="app/build/outputs/apk/release/app-release.apk"
+          OUT="site-drawing-gps-$VERSION.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK" || {
+            echo "APK is not signed; refusing to publish." >&2; exit 1; }
+          cp "$APK" "$OUT"
+          sha256sum "$OUT" > "$OUT.sha256"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "$OUT" "$OUT.sha256" --clobber
+            gh release edit "v$VERSION" --notes-file "docs/releases/v$VERSION.md"
+          else
+            gh release create "v$VERSION" "$OUT" "$OUT.sha256" \
+              --title "v$VERSION" \
+              --notes-file "docs/releases/v$VERSION.md"
+          fi
+
+      - name: Publish CI status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/status && cd /tmp/status
+          git init -q -b ci-status
+          git config user.name ci && git config user.email ci@localhost
+          { echo "job=${{ github.job }} status=${{ job.status }} sha=${{ github.sha }} ref=${{ github.ref }}"; tail -c 60000 /tmp/ci.log 2>/dev/null || true; } > "${{ github.job }}.txt"
+          git add . && git commit -qm "ci status ${{ github.job }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" ci-status:refs/heads/ci-status-${{ github.job }}

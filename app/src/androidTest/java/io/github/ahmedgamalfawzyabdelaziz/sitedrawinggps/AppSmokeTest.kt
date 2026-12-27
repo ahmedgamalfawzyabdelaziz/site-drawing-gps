@@ -1,0 +1,1104 @@
+package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps
+
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfDrawing
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfParser
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfStats
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Entity
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.EntityIndex
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LayerInfo
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Calibration
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LatLon
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Formats
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class AppSmokeTest {
+
+    @Before
+    fun grantLocation() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val pkg = InstrumentationRegistry.getInstrumentation().targetContext.packageName
+        device.executeShellCommand("input keyevent 224")
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.executeShellCommand("svc power stayon true")
+        device.executeShellCommand("pm grant $pkg android.permission.ACCESS_FINE_LOCATION")
+        device.executeShellCommand("pm grant $pkg android.permission.ACCESS_COARSE_LOCATION")
+    }
+
+    @Test
+    fun launcherIconResolves() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val info = context.packageManager.getApplicationInfo(context.packageName, 0)
+        assertTrue("launcher icon missing", info.icon != 0)
+        assertTrue(
+            "adaptive icon drawable missing",
+            context.getDrawable(info.icon) != null,
+        )
+    }
+
+    @Test
+    fun activityLaunches() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(scenario.state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+        }
+    }
+
+    private fun shot(scenario: ActivityScenario<MainActivity>, name: String) {
+        // The headless CI emulator has no real display (screencap is
+        // black), so render the activity window directly to a bitmap.
+        val dir = File("/sdcard/Pictures/sitegps-screenshots").apply { mkdirs() }
+        val f = File(dir, name)
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            val bmp = android.graphics.Bitmap.createBitmap(
+                view.width.coerceAtLeast(1), view.height.coerceAtLeast(1),
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            view.draw(android.graphics.Canvas(bmp))
+            f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        assertTrue("screenshot $name missing or blank (${f.length()} bytes)", f.length() > 20_000)
+    }
+
+    /** Direction B: sample lives in Tools panel / empty card. */
+    private fun openSample(device: UiDevice) {
+        device.findObject(By.text("عينة"))?.click()
+            ?: run {
+                device.findObject(By.desc("الأدوات"))?.click()
+                Thread.sleep(600)
+                device.findObject(By.text("عينة"))?.click()
+            }
+        Thread.sleep(2_500)
+        // Close any panel so gestures reach the canvas.
+        device.findObject(By.text("إغلاق"))?.click()
+        Thread.sleep(600)
+    }
+
+    @Test
+    fun uiScreenshotsAndSingleLineButtons() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val pkg = "io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps"
+        // Arabic RTL first, then English LTR, then large font.
+        for ((tag, locale, font) in listOf(
+            Triple("ar", "ar-EG", "1.0"),
+            Triple("en", "en-US", "1.0"),
+            Triple("ar-largefont", "ar-EG", "1.3"),
+        )) {
+            device.executeShellCommand("cmd locale set-app-locales $pkg --locales $locale")
+            device.executeShellCommand("settings put system font_scale $font")
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+                Thread.sleep(800)
+                shot(scenario, "$tag-empty.png")
+                // Rail: full names as descriptions, >=48dp targets.
+                val locate = device.findObject(By.desc("حدّد مكاني"))
+                assertTrue("locate rail item missing", locate != null)
+                assertTrue(
+                    "locate target too small: ${locate.visibleBounds}",
+                    locate.visibleBounds.height() >= 120,
+                )
+                assertTrue(
+                    "satellite rail item missing",
+                    device.findObject(By.desc("قمر صناعي")) != null,
+                )
+                assertTrue(
+                    "log button missing",
+                    device.findObject(By.desc("السجل")) != null,
+                )
+                openSample(device)
+                shot(scenario, "$tag-sample.png")
+                // Layers panel: search + rapid switch toggling.
+                device.findObject(By.desc("الطبقات"))?.click()
+                Thread.sleep(800)
+                assertTrue(
+                    "layers panel missing",
+                    device.wait(Until.hasObject(By.text("الطبقات")), 5_000),
+                )
+                shot(scenario, "$tag-layers.png")
+                val switches = device.findObjects(By.checkable(true))
+                assertTrue("layer switches missing", switches.isNotEmpty())
+                repeat(6) { i ->
+                    device.findObjects(By.checkable(true))
+                        .getOrNull(i % switches.size)?.click()
+                    Thread.sleep(150)
+                }
+                shot(scenario, "$tag-layers-toggled.png")
+                device.findObject(By.text("إغلاق"))?.click()
+                Thread.sleep(600)
+                // Tools panel holds every secondary control.
+                device.findObject(By.desc("الأدوات"))?.let {
+                    device.click(it.visibleBounds.centerX(), it.visibleBounds.centerY())
+                }
+                Thread.sleep(1_000)
+                shot(scenario, "$tag-tools-before.png")
+                assertTrue(
+                    "tools panel did not open",
+                    device.wait(Until.hasObject(By.text("وضع اللمس")), 5_000),
+                )
+                assertTrue(
+                    "extract chip missing in tools",
+                    device.wait(Until.hasObject(By.text("استخراج نقطة")), 5_000),
+                )
+                val extract = device.findObject(By.text("استخراج نقطة"))
+                assertTrue("extract chip missing in tools", extract != null)
+                assertTrue(
+                    "extract chip wrapped: ${extract.visibleBounds}",
+                    extract.visibleBounds.height() < 220,
+                )
+                shot(scenario, "$tag-tools.png")
+            }
+        }
+        device.executeShellCommand("settings put system font_scale 1.0")
+    }
+
+    @Test
+    fun bundledSampleParses() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val text = context.assets.open("sample.dxf").bufferedReader().use { it.readText() }
+        val drawing = DxfParser.parse(text)
+        assertEquals(3, drawing.layers.size)
+        assertTrue(drawing.entities.isNotEmpty())
+    }
+
+    private fun runConverter(context: android.content.Context): String {
+        val diag = java.io.File(context.filesDir, "diagnostics.txt")
+        diag.delete()
+        val intent = android.content.Intent(context, DwgConverterActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        val deadline = System.currentTimeMillis() + 180_000
+        var log = ""
+        while (System.currentTimeMillis() < deadline) {
+            log = if (diag.exists()) diag.readText() else ""
+            if (log.contains("dwg-converter: finish")) break
+            Thread.sleep(500)
+        }
+        assertTrue("converter never finished; log=$log", log.contains("dwg-converter: finish"))
+        return log
+    }
+
+    @Test
+    fun realLargeDwgConvertsInSeparateProcess() {
+        // Regression for v0.1.2 on a real device: every DWG failed
+        // instantly with IllegalArgumentException because the whole
+        // cacheDir was exposed to WebViewAssetLoader, which forbids
+        // that. The corrupt-file test below could not see it (any
+        // failure looked like success). This drives a real, large
+        // synthetic DWG (60k entities, ~2.8MB, verified convertible
+        // by the bundled WASM engine itself) through the same path
+        // the file picker uses and requires actual conversion.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val testContext = InstrumentationRegistry.getInstrumentation().context
+        val bytes = testContext.assets.open("big-synthetic.dwg").use { it.readBytes() }
+        assertTrue("synthetic DWG too small: ${bytes.size}", bytes.size > 500_000)
+        DwgIo.input(context).writeBytes(bytes)
+        DwgIo.output(context).delete()
+        val log = runConverter(context)
+        assertTrue(
+            "real DWG must convert; log=$log",
+            log.contains("result=-1"),
+        )
+        assertTrue(
+            "engine must start; log=$log",
+            !log.contains("IllegalArgumentException"),
+        )
+        assertTrue(
+            "conversion stages must be logged; log=$log",
+            log.contains("stage=wasm-ready") &&
+                log.contains("stage=input-read") &&
+                log.contains("stage=converted"),
+        )
+        val out = DwgIo.output(context)
+        assertTrue("output missing/small: ${out.length()}", out.length() > 1_000_000)
+        val drawing = out.bufferedReader(Charsets.UTF_8).use { DxfParser.parse(it) }
+        assertTrue(
+            "parsed entities ${drawing.entities.size}",
+            drawing.entities.size > 10_000,
+        )
+    }
+
+    @Test
+    fun corruptDwgConverterFailsWithoutCrashingApp() {
+        // Conversion runs in its own process; a corrupt DWG must come
+        // back as a cancelled result and the main app stays alive.
+        // It must fail in conversion, not at engine start.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        DwgIo.input(context)
+            .writeBytes("AC1032".toByteArray() + ByteArray(4096))
+        val log = runConverter(context)
+        assertTrue("corrupt DWG must not succeed; log=$log", !log.contains("result=-1"))
+        assertTrue(
+            "engine must start before failing; log=$log",
+            log.contains("stage=engine-created") &&
+                !log.contains("stage=engine-start failed"),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(scenario.state.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+        }
+    }
+
+    @Test
+    fun dwgEngineAssetsBundled() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val wasm = context.assets.open("wasm/libredwg-web.wasm").use { it.readBytes() }
+        assertTrue("wasm size ${wasm.size}", wasm.size > 1_000_000)
+        // WASM magic bytes.
+        assertEquals(0x00.toByte(), wasm[0])
+        assertEquals('a'.code.toByte(), wasm[1])
+        assertEquals('s'.code.toByte(), wasm[2])
+        assertEquals('m'.code.toByte(), wasm[3])
+        assertEquals(
+            Formats.Kind.DWG,
+            Formats.sniff("AC1032".toByteArray()),
+        )
+    }
+
+    @Test
+    fun largeDrawingRendersOffscreenAndPansSmoothly() {
+        // Regression for the v0.1.3 ANR on a real very large drawing: conversion and parsing succeeded, then
+        // per-frame main-thread drawing froze the UI ("isn't
+        // responding", and still very slow after Wait). Rendering
+        // must happen offscreen in the background and pan/zoom must
+        // only transform the bitmap, with a measured frame time.
+        val entities = ArrayList<Entity>(130_000)
+        for (i in 0 until 130_000) {
+            val x = (i % 400) * 2.5
+            val y = (i / 400) * 3.0
+            val layer = "L${i % 600}"
+            when (i % 10) {
+                0 -> entities.add(
+                    Entity(
+                        "text", layer, listOf(Pt(x, y)),
+                        text = "T$i", height = 1.5,
+                    ),
+                )
+                1 -> entities.add(
+                    // Sub-pixel at fit zoom: LOD must skip these.
+                    Entity("line", layer, listOf(Pt(x, y), Pt(x + 0.1, y + 0.1))),
+                )
+                else -> entities.add(
+                    Entity("line", layer, listOf(Pt(x, y), Pt(x + 2.0, y + 1.0))),
+                )
+            }
+        }
+        val layers = (0 until 600).map { LayerInfo("L$it", 0xFFE8E8ED, true) }
+        val drawing = DxfDrawing(
+            entities, layers, Bounds(0.0, 0.0, 1000.0, 975.0),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val visible = BooleanArray(layers.size) { true }
+        val canvasW = 1080f
+        val canvasH = 1600f
+        val fitScale = minOf(canvasW / 1000.0, canvasH / 975.0) * 0.95
+        val ox = canvasW / 2 - 500 * fitScale
+        val oy = canvasH / 2 + 487.5 * fitScale
+
+        // Render on a background thread; the main looper must stay
+        // responsive throughout (that is the no-ANR guarantee).
+        var rendered: RenderedVector? = null
+        var failure: Throwable? = null
+        val worker = Thread {
+            try {
+                rendered = renderVector(
+                    index, visible, "synthetic", 0, 1f,
+                    fitScale, ox, oy, canvasW, canvasH,
+                )
+            } catch (t: Throwable) {
+                failure = t
+            }
+        }
+        worker.start()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        android.os.Handler(android.os.Looper.getMainLooper()).post { latch.countDown() }
+        assertTrue(
+            "main thread blocked during render",
+            latch.await(2, java.util.concurrent.TimeUnit.SECONDS),
+        )
+        worker.join(60_000)
+        assertTrue("render failed: $failure", failure == null)
+        val r = rendered!!
+        android.util.Log.i(
+            "RenderPerf",
+            "fit render entities=${index.size} drawn=${r.drawn} " +
+                "lodSkipped=${r.lodSkipped} culled=${r.culled} ms=${r.renderMs}",
+        )
+        assertTrue("drawn ${r.drawn}", r.drawn > 50_000)
+        assertTrue("lodSkipped ${r.lodSkipped}", r.lodSkipped > 5_000)
+        assertTrue("renderMs ${r.renderMs}", r.renderMs < 30_000)
+        // Bitmap must actually contain drawing pixels.
+        var nonBlank = 0
+        var px = 0
+        while (px < r.bitmap.width) {
+            var py = 0
+            while (py < r.bitmap.height) {
+                if (r.bitmap.getPixel(px, py) != 0) nonBlank++
+                py += 7
+            }
+            px += 7
+        }
+        assertTrue("bitmap blank", nonBlank > 100)
+
+        // Pan/zoom frame time: transforming the bitmap is all a
+        // gesture frame does now. Measure 60 frames.
+        val frame = android.graphics.Bitmap.createBitmap(
+            canvasW.toInt(), canvasH.toInt(), android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val frameCanvas = android.graphics.Canvas(frame)
+        // Warm up, then measure.
+        repeat(5) { i ->
+            frameCanvas.drawBitmap(r.bitmap, r.matrix(fitScale, ox + i * 3, oy), null)
+        }
+        val frameTimes = LongArray(60)
+        for (i in frameTimes.indices) {
+            val t0 = System.nanoTime()
+            frameCanvas.drawColor(android.graphics.Color.BLACK)
+            frameCanvas.drawBitmap(
+                r.bitmap,
+                r.matrix(fitScale * (1.0 + i * 0.005), ox + i * 4.0, oy - i * 2.0),
+                null,
+            )
+            frameTimes[i] = (System.nanoTime() - t0) / 1_000_000
+        }
+        val avgFrame = frameTimes.average()
+        val maxFrame = frameTimes.max()
+        android.util.Log.i(
+            "RenderPerf",
+            "pan/zoom frame avgMs=$avgFrame maxMs=$maxFrame",
+        )
+        assertTrue("avg frame ${avgFrame}ms", avgFrame < 50.0)
+        assertTrue("max frame ${maxFrame}ms", maxFrame < 250)
+
+        // Zoomed-in render must cull almost everything.
+        val zoomScale = fitScale * 20
+        val zoomed = renderVector(
+            index, visible, "synthetic", 0, 1f,
+            zoomScale, canvasW / 2 - 500 * zoomScale,
+            canvasH / 2 + 487.5 * zoomScale, canvasW, canvasH,
+        )!!
+        android.util.Log.i(
+            "RenderPerf",
+            "zoom render drawn=${zoomed.drawn} culled=${zoomed.culled} " +
+                "ms=${zoomed.renderMs}",
+        )
+        assertTrue("zoom culled ${zoomed.culled}", zoomed.culled > 100_000)
+        assertTrue("zoom drawn ${zoomed.drawn}", zoomed.drawn < 20_000)
+    }
+
+    @Test
+    fun supersededRendersAbortInsteadOfPilingUp() {
+        // Rapid layer toggles supersede pending renders; a superseded
+        // render must abort cooperatively, not run to completion in
+        // parallel with its replacement (zombie renders).
+        val entities = ArrayList<Entity>(130_000)
+        for (i in 0 until 130_000) {
+            val x = (i % 400) * 2.5
+            val y = (i / 400) * 3.0
+            entities.add(
+                Entity("line", "L${i % 600}", listOf(Pt(x, y), Pt(x + 2.0, y + 1.0))),
+            )
+        }
+        val layers = (0 until 600).map { LayerInfo("L$it", 0xFFE8E8ED, true) }
+        val drawing = DxfDrawing(
+            entities, layers, Bounds(0.0, 0.0, 1000.0, 975.0),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val visible = BooleanArray(layers.size) { true }
+        val canvasW = 1080f
+        val canvasH = 1600f
+        val fitScale = minOf(canvasW / 1000.0, canvasH / 975.0) * 0.95
+        val ox = canvasW / 2 - 500 * fitScale
+        val oy = canvasH / 2 + 487.5 * fitScale
+
+        // Already-superseded render returns null immediately.
+        val stale = renderVector(
+            index, visible, "synthetic", 0, 1f,
+            fitScale, ox, oy, canvasW, canvasH,
+            isCurrent = { false },
+        )
+        assertTrue("stale render not aborted", stale == null)
+
+        // Superseded mid-render (after a few thousand entities) also
+        // aborts and returns null instead of a finished bitmap.
+        var checks = 0
+        val midStale = renderVector(
+            index, visible, "synthetic", 0, 1f,
+            fitScale, ox, oy, canvasW, canvasH,
+            isCurrent = { ++checks < 4 },
+        )
+        assertTrue("mid-render supersede not aborted", midStale == null)
+
+        // Current render still completes normally.
+        val current = renderVector(
+            index, visible, "synthetic", 0, 1f,
+            fitScale, ox, oy, canvasW, canvasH,
+            isCurrent = { true },
+        )
+        assertTrue("current render failed", current != null && current.drawn > 50_000)
+    }
+
+    // --- v0.1.7 regressions: log share payload, gestures, GPS dot ---
+
+    @Test
+    fun diagnosticsShareIntentCarriesReadableTxt() {
+        // User report: share sheet appeared but picking a target
+        // delivered no file. The Uri must be in ClipData with a read
+        // grant so it survives the chooser, and be readable.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        DiagLog.log(context, "test: diagnostics share probe")
+        val chooser = diagnosticsShareIntent(context)
+        assertTrue(
+            "chooser grant flag missing",
+            chooser.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+        )
+        @Suppress("DEPRECATION")
+        val send = chooser.getParcelableExtra<android.content.Intent>(
+            android.content.Intent.EXTRA_INTENT,
+        )
+        assertTrue("send intent missing", send != null)
+        assertEquals("text/plain", send!!.type)
+        assertTrue(
+            "send grant flag missing",
+            send.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+        )
+        @Suppress("DEPRECATION")
+        val stream = send.getParcelableExtra<android.net.Uri>(
+            android.content.Intent.EXTRA_STREAM,
+        )
+        assertTrue("EXTRA_STREAM missing", stream != null)
+        val clip = send.clipData
+        assertTrue("ClipData missing (grant would not reach target)", clip != null)
+        assertEquals(1, clip!!.itemCount)
+        assertEquals(stream, clip.getItemAt(0).uri)
+        val text = context.contentResolver.openInputStream(stream!!)
+            ?.bufferedReader()?.use { it.readText() } ?: ""
+        assertTrue("shared txt empty/unreadable", text.contains("diagnostics"))
+        assertTrue(
+            "shared txt lacks recent stages",
+            text.contains("diagnostics share probe"),
+        )
+        // v0.1.8: receivers that drop EXTRA_STREAM (reported: Ask
+        // Muse) must still receive the log as EXTRA_TEXT.
+        val extraText = send.getStringExtra(
+            android.content.Intent.EXTRA_TEXT,
+        ) ?: ""
+        assertTrue("EXTRA_TEXT empty", extraText.isNotEmpty())
+        assertTrue(
+            "EXTRA_TEXT lacks recent stages",
+            extraText.contains("diagnostics share probe"),
+        )
+        assertTrue(
+            "EXTRA_TEXT too large for Binder: ${extraText.length}",
+            extraText.length <= 48_000,
+        )
+    }
+
+    private fun capture(scenario: ActivityScenario<MainActivity>): android.graphics.Bitmap {
+        lateinit var bmp: android.graphics.Bitmap
+        scenario.onActivity { activity ->
+            val view = activity.window.decorView
+            bmp = android.graphics.Bitmap.createBitmap(
+                view.width.coerceAtLeast(1), view.height.coerceAtLeast(1),
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            view.draw(android.graphics.Canvas(bmp))
+        }
+        return bmp
+    }
+
+    private fun pixelDiff(
+        a: android.graphics.Bitmap,
+        b: android.graphics.Bitmap,
+    ): Int {
+        var diff = 0
+        var x = 0
+        while (x < minOf(a.width, b.width)) {
+            var y = 0
+            while (y < minOf(a.height, b.height)) {
+                if (a.getPixel(x, y) != b.getPixel(x, y)) diff++
+                y += 6
+            }
+            x += 6
+        }
+        return diff
+    }
+
+    private fun sendTouch(
+        action: Int,
+        points: List<Pair<Float, Float>>,
+        downTime: Long,
+    ) {
+        val props = points.indices.map { i ->
+            android.view.MotionEvent.PointerProperties().apply {
+                id = i
+                toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+            }
+        }.toTypedArray()
+        val coords = points.map { (x, y) ->
+            android.view.MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                pressure = 1f
+                size = 1f
+            }
+        }.toTypedArray()
+        val event = android.view.MotionEvent.obtain(
+            downTime, android.os.SystemClock.uptimeMillis(), action,
+            points.size, props, coords, 0, 0, 1f, 1f, 0, 0,
+            android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+        InstrumentationRegistry.getInstrumentation().sendPointerSync(event)
+        event.recycle()
+    }
+
+@Test
+    fun satelliteChipTogglesInAppUnderlay() {
+        // User request: the visible satellite button must show the
+        // in-app underlay directly, not open an external Maps app
+        // and not require Tools. Tile download is not asserted
+        // (emulator network); state/UI toggle is.
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val diag = File(context.filesDir, "diagnostics.txt")
+        // Seed a calibration (10 m per drawing unit) so satellite
+        // tiles render and zoom level starts below the cap.
+        val sampleBytes = context.assets.open("sample.dxf").use { it.readBytes() }
+        val fp = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(sampleBytes).joinToString("") { "%02x".format(it) }.take(16)
+        val cal = Calibration.fromLatLon(
+            listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(0.0, 100.0)),
+            listOf(
+                LatLon(30.0, 31.0),
+                LatLon(30.0, 31.0104),
+                LatLon(30.009, 31.0),
+            ),
+        )!!
+        File(context.filesDir, "drawing-$fp.json").writeText(
+            org.json.JSONObject().put(
+                "calibration",
+                org.json.JSONObject()
+                    .put("originLat", cal.origin.lat)
+                    .put("originLon", cal.origin.lon)
+                    .put("a", cal.matrix.a).put("b", cal.matrix.b)
+                    .put("c", cal.matrix.c).put("d", cal.matrix.d)
+                    .put("e", cal.matrix.e).put("f", cal.matrix.f)
+                    .put("maxResidual", 0.0)
+                    .put("note", "test calibration"),
+            ).toString(),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            diag.delete()
+            shot(scenario, "satellite-before.png")
+            // Chip sits in a horizontally scrollable row; swipe it
+            // into view if needed (RTL overflow goes left).
+            val chip = device.findObject(By.desc("قمر صناعي"))
+            assertTrue("satellite rail item missing", chip != null)
+            val chipX = chip.visibleBounds.centerX()
+            val chipY = chip.visibleBounds.centerY()
+            var turnedOn = false
+            repeat(3) {
+                if (!turnedOn) {
+                    // Log is ground truth; the accessibility tree
+                    // sometimes lags the dynamic description.
+                    if (diag.exists() &&
+                        diag.readText().contains("satellite: on=true")
+                    ) {
+                        turnedOn = true
+                    } else {
+                        device.click(chipX, chipY)
+                        turnedOn = device.wait(
+                            Until.hasObject(By.desc("قمر صناعي ✓")), 3_000,
+                        ) || (diag.exists() &&
+                            diag.readText().contains("satellite: on=true"))
+                    }
+                }
+            }
+            assertTrue(
+                "satellite did not turn on; chip=$chipX,$chipY " +
+                    "log=${if (diag.exists()) diag.readText() else ""}",
+                turnedOn,
+            )
+            Thread.sleep(500)
+            var log = if (diag.exists()) diag.readText() else ""
+            assertTrue("satellite on not logged; log=$log", log.contains("satellite: on=true"))
+            // Pinch zoom in: sharper tile zoom must be requested
+            // (state asserted; tile download not required here).
+            fun satZoom(l: String) = Regex("satellite: z=(\\d+)")
+                .findAll(l).lastOrNull()?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val zBefore = satZoom(log)
+            assertTrue("tile zoom not logged; log=$log", zBefore in 1..18)
+            val w = device.displayWidth.toFloat()
+            val h = device.displayHeight.toFloat()
+            val cx = w * 0.5f
+            val cy = h * 0.55f
+            val t0 = android.os.SystemClock.uptimeMillis()
+            sendTouch(android.view.MotionEvent.ACTION_DOWN, listOf(cx - 60f to cy), t0)
+            sendTouch(
+                android.view.MotionEvent.ACTION_POINTER_DOWN or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(cx - 60f to cy, cx + 60f to cy), t0,
+            )
+            for (i in 1..10) {
+                val spread = 60f + i * 30f
+                sendTouch(
+                    android.view.MotionEvent.ACTION_MOVE,
+                    listOf(cx - spread to cy, cx + spread to cy), t0,
+                )
+                Thread.sleep(30)
+            }
+            sendTouch(
+                android.view.MotionEvent.ACTION_POINTER_UP or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(cx - 360f to cy, cx + 360f to cy), t0,
+            )
+            sendTouch(android.view.MotionEvent.ACTION_UP, listOf(cx - 360f to cy), t0)
+            Thread.sleep(1_000)
+            log = if (diag.exists()) diag.readText() else ""
+            assertTrue(
+                "tile zoom did not sharpen on zoom-in: $zBefore -> ${satZoom(log)}; log=$log",
+                satZoom(log) > zBefore,
+            )
+            var turnedOff = false
+            repeat(3) {
+                if (!turnedOff) {
+                    if (diag.exists() &&
+                        diag.readText().contains("satellite: on=false")
+                    ) {
+                        turnedOff = true
+                    } else {
+                        Thread.sleep(600)
+                        device.click(chipX, chipY)
+                        turnedOff = device.wait(
+                            Until.hasObject(By.desc("قمر صناعي")), 3_000,
+                        ) || (diag.exists() &&
+                            diag.readText().contains("satellite: on=false"))
+                    }
+                }
+            }
+            assertTrue("satellite did not turn off", turnedOff)
+            Thread.sleep(500)
+            log = if (diag.exists()) diag.readText() else ""
+            assertTrue("satellite off not logged; log=$log", log.contains("satellite: on=false"))
+        }
+    }
+
+    @Test
+    fun oneFingerPanAndPinchZoomMoveDrawing() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val diag = File(context.filesDir, "diagnostics.txt")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            Thread.sleep(500)
+            val w = device.displayWidth.toFloat()
+            val h = device.displayHeight.toFloat()
+            val cy = h * 0.55f
+            val before = capture(scenario)
+            // One-finger drag rightwards across the canvas.
+            diag.delete()
+            val t0 = android.os.SystemClock.uptimeMillis()
+            sendTouch(android.view.MotionEvent.ACTION_DOWN, listOf(w * 0.25f to cy), t0)
+            for (i in 1..10) {
+                sendTouch(
+                    android.view.MotionEvent.ACTION_MOVE,
+                    listOf((w * 0.25f + w * 0.045f * i) to cy), t0,
+                )
+                Thread.sleep(30)
+            }
+            sendTouch(android.view.MotionEvent.ACTION_UP, listOf(w * 0.70f to cy), t0)
+            Thread.sleep(800)
+            val afterPan = capture(scenario)
+            assertTrue(
+                "drawing did not move on one-finger pan (diff=${pixelDiff(before, afterPan)})",
+                pixelDiff(before, afterPan) > 80,
+            )
+            var log = if (diag.exists()) diag.readText() else ""
+            assertTrue("pan gesture not logged; log=$log", log.contains("gesture: panPx="))
+            // Pinch out around canvas centre: zoom must engage.
+            diag.delete()
+            val t1 = android.os.SystemClock.uptimeMillis()
+            val cx = w * 0.5f
+            sendTouch(android.view.MotionEvent.ACTION_DOWN, listOf(cx - 80f to cy), t1)
+            sendTouch(
+                android.view.MotionEvent.ACTION_POINTER_DOWN or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(cx - 80f to cy, cx + 80f to cy), t1,
+            )
+            for (i in 1..10) {
+                val spread = 80f + i * 22f
+                sendTouch(
+                    android.view.MotionEvent.ACTION_MOVE,
+                    listOf(cx - spread to cy, cx + spread to cy), t1,
+                )
+                Thread.sleep(30)
+            }
+            sendTouch(
+                android.view.MotionEvent.ACTION_POINTER_UP or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(cx - 300f to cy, cx + 300f to cy), t1,
+            )
+            sendTouch(android.view.MotionEvent.ACTION_UP, listOf(cx - 300f to cy), t1)
+            Thread.sleep(800)
+            val afterPinch = capture(scenario)
+            assertTrue(
+                "drawing did not change on pinch (diff=${pixelDiff(afterPan, afterPinch)})",
+                pixelDiff(afterPan, afterPinch) > 80,
+            )
+            log = if (diag.exists()) diag.readText() else ""
+            val zoom = Regex("zoom=([0-9.]+)").find(log)
+                ?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+            assertTrue("pinch zoom not logged/applied; log=$log", zoom > 1.5)
+            shot(scenario, "ar-gestures.png")
+        }
+    }
+
+    @Test
+    fun gpsDotVisibleWithFixAndExplainedWhenOutside() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Seed a calibration for the bundled sample (same fingerprint
+        // the app computes) mapping drawing metres to a synthetic
+        // origin, so an injected fix lands inside the sample bounds.
+        val sampleBytes = context.assets.open("sample.dxf").use { it.readBytes() }
+        val fp = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(sampleBytes).joinToString("") { "%02x".format(it) }.take(16)
+        val cal = Calibration.fromLatLon(
+            listOf(Pt(0.0, 0.0), Pt(100.0, 0.0), Pt(0.0, 100.0)),
+            listOf(
+                LatLon(30.0, 31.0),
+                LatLon(30.0, 31.001),
+                LatLon(30.001, 31.0),
+            ),
+        )!!
+        val stateFile = File(context.filesDir, "drawing-$fp.json")
+        val root = org.json.JSONObject().put(
+            "calibration",
+            org.json.JSONObject()
+                .put("originLat", cal.origin.lat)
+                .put("originLon", cal.origin.lon)
+                .put("a", cal.matrix.a).put("b", cal.matrix.b)
+                .put("c", cal.matrix.c).put("d", cal.matrix.d)
+                .put("e", cal.matrix.e).put("f", cal.matrix.f)
+                .put("maxResidual", 0.0)
+                .put("note", "test calibration"),
+        )
+        stateFile.writeText(root.toString())
+        val testPkg = InstrumentationRegistry.getInstrumentation()
+            .context.packageName
+        device.executeShellCommand(
+            "appops set $testPkg android:mock_location allow",
+        )
+        device.executeShellCommand(
+            "appops set ${context.packageName} android:mock_location allow",
+        )
+        val lm = context.getSystemService(
+            android.content.Context.LOCATION_SERVICE,
+        ) as android.location.LocationManager
+        fun inject(lat: Double, lon: Double) {
+            try {
+                lm.addTestProvider(
+                    android.location.LocationManager.GPS_PROVIDER,
+                    false, true, false, false, true, true, true,
+                    android.location.provider.ProviderProperties.POWER_USAGE_LOW,
+                    android.location.provider.ProviderProperties.ACCURACY_FINE,
+                )
+            } catch (_: IllegalArgumentException) {
+                // Already added by an earlier injection.
+            }
+            lm.setTestProviderEnabled(
+                android.location.LocationManager.GPS_PROVIDER, true,
+            )
+            val loc = android.location.Location(
+                android.location.LocationManager.GPS_PROVIDER,
+            ).apply {
+                latitude = lat
+                longitude = lon
+                accuracy = 5f
+                time = System.currentTimeMillis()
+                elapsedRealtimeNanos =
+                    android.os.SystemClock.elapsedRealtimeNanos()
+            }
+            lm.setTestProviderLocation(
+                android.location.LocationManager.GPS_PROVIDER, loc,
+            )
+        }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+                openSample(device)
+                val inside = cal.drawingToLatLon(50.0, 25.0)
+                // Re-inject so the fix stays fresh while we look.
+                var blue = 0
+                repeat(6) {
+                    inject(inside.lat, inside.lon)
+                    Thread.sleep(1_200)
+                    val bmp = capture(scenario)
+                    blue = 0
+                    var x = 0
+                    while (x < bmp.width) {
+                        var y = 0
+                        // Canvas only: exclude the blue GPS button bar.
+                        while (y < bmp.height * 3 / 4) {
+                            val px = bmp.getPixel(x, y)
+                            val r = android.graphics.Color.red(px)
+                            val g = android.graphics.Color.green(px)
+                            val b = android.graphics.Color.blue(px)
+                            // GPS blue 0x1D9BF0 (allow anti-aliasing).
+                            if (b > 200 && g in 120..190 && r < 90) blue++
+                            y += 2
+                        }
+                        x += 2
+                    }
+                    if (blue > 5) return@repeat
+                }
+                shot(scenario, "ar-gps-dot.png")
+                assertTrue("GPS dot pixels not found (blue=$blue)", blue > 5)
+                // Emulator default fix may race the injected one;
+                // keep injecting inside until the banner clears.
+                // Alternate two inside points: the app requests
+                // updates with a 0.5 m min-distance, so re-injecting
+                // identical coordinates can be filtered out while
+                // the emulator default fix wins the race.
+                val insideB = cal.drawingToLatLon(54.0, 29.0)
+                var insideOk = false
+                repeat(12) {
+                    if (!insideOk) {
+                        inject(inside.lat, inside.lon)
+                        Thread.sleep(700)
+                        inject(insideB.lat, insideB.lon)
+                        Thread.sleep(700)
+                        insideOk = device.findObject(
+                            By.descContains("بره حدود اللوحة"),
+                        ) == null && device.findObject(
+                            By.textContains("بره حدود اللوحة"),
+                        ) == null
+                    }
+                }
+                assertTrue(
+                    "injected inside fix reported outside drawing",
+                    insideOk,
+                )
+                // Fix far outside the drawing: plain explanation.
+                // Keep re-injecting while checking: the emulator
+                // default fix races the injected one and can
+                // clear the banner during a passive wait (the
+                // screenshot showed the banner while the wait
+                // still timed out).
+                val outside = cal.drawingToLatLon(5000.0, 5000.0)
+                val outsideB = cal.drawingToLatLon(5012.0, 5012.0)
+                var outsideOk = false
+                repeat(12) {
+                    if (!outsideOk) {
+                        inject(outside.lat, outside.lon)
+                        Thread.sleep(700)
+                        inject(outsideB.lat, outsideB.lon)
+                        Thread.sleep(700)
+                        outsideOk = device.findObject(
+                            By.descContains("بره حدود اللوحة"),
+                        ) != null || device.findObject(
+                            By.textContains("بره حدود اللوحة"),
+                        ) != null
+                    }
+                }
+                shot(scenario, "ar-gps-outside.png")
+                assertTrue("outside-drawing explanation missing", outsideOk)
+            }
+        } finally {
+            stateFile.delete()
+            try {
+                lm.setTestProviderEnabled(
+                    android.location.LocationManager.GPS_PROVIDER, false,
+                )
+                lm.removeTestProvider(
+                    android.location.LocationManager.GPS_PROVIDER,
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    @Test
+    fun measureAndTrackingToggleOffAndCompassMode() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            Thread.sleep(800)
+
+            // Measure: on, then tap again must turn it OFF
+            // (v0.2.0 report: it cycled distance/area forever).
+            fun tapDesc(desc: String) {
+                // Click the semantics node itself, not raw screen
+                // coordinates: coordinate taps on the rail were
+                // landing on a neighbouring item when the layout
+                // shifted under the tap (banner/strip reflow),
+                // which flaked this gate repeatedly. Node click
+                // dispatches to the exact item regardless.
+                val obj = device.wait(Until.findObject(By.desc(desc)), 5_000)
+                assertTrue("rail item $desc missing", obj != null)
+                obj.click()
+                device.waitForIdle(2_000)
+            }
+            fun modePill(): String =
+                device.findObject(By.textContains("الوضع:"))?.text ?: ""
+            fun waitMode(substr: String): Boolean {
+                repeat(20) {
+                    if (modePill().contains(substr)) return true
+                    Thread.sleep(400)
+                }
+                return modePill().contains(substr)
+            }
+            tapDesc("قياس")
+            if (!waitMode("قياس")) {
+                // Flaky rail tap on the headless emulator (seen
+                // before with satellite/tools): retry once, but
+                // only while still off so we never toggle it off.
+                tapDesc("قياس")
+            }
+            shot(scenario, "ar-measure-on.png")
+            assertTrue(
+                "measure mode did not turn on; pill=${modePill()}",
+                waitMode("قياس"),
+            )
+            repeat(6) {
+                if (!modePill().contains("إحداثيات")) {
+                    tapDesc("قياس")
+                    waitMode("إحداثيات")
+                }
+            }
+            assertTrue(
+                "measure mode did not turn off on second tap; pill=${modePill()}",
+                modePill().contains("إحداثيات"),
+            )
+            shot(scenario, "ar-measure-off.png")
+
+            // Tracking: GPS auto-starts (permission granted in
+            // @Before) with follow on; tapping locate must stop
+            // it for real, and tapping again restarts it.
+            Thread.sleep(1_500)
+            var stopped = false
+            repeat(6) {
+                if (!stopped &&
+                    device.findObject(By.text("GPS متوقف")) == null
+                ) {
+                    tapDesc("حدّد مكاني")
+                    stopped = device.wait(
+                        Until.hasObject(By.text("GPS متوقف")), 3_000,
+                    )
+                }
+            }
+            assertTrue("tracking did not stop on locate tap", stopped)
+            // Restart: tap only while the stopped state is
+            // actually showing, then wait for that exact state
+            // to clear. State-guarded retries can never toggle
+            // it back off, and each attempt re-finds the node.
+            // Restarted state signal: the strip leaves
+            // «GPS متوقف» for «جارٍ التحديد…»/accuracy. Accept
+            // either positive signal; screenshots showed
+            // tracking back on while a gone-only wait timed
+            // out on a stale node.
+            fun trackingOn(): Boolean =
+                device.findObject(By.textContains("جارٍ التحديد")) != null ||
+                    device.findObject(By.textContains("دقة")) != null
+            var restarted = trackingOn()
+            repeat(6) {
+                if (!restarted) {
+                    if (device.findObject(By.text("GPS متوقف")) != null) {
+                        tapDesc("حدّد مكاني")
+                    }
+                    device.wait(
+                        Until.hasObject(By.textContains("جارٍ التحديد")),
+                        2_000,
+                    )
+                    restarted = trackingOn() &&
+                        device.findObject(By.text("GPS متوقف")) == null
+                }
+            }
+            shot(scenario, "ar-tracking-restarted.png")
+            assertTrue("tracking did not restart", restarted)
+
+            // Compass heading-up toggle + north indicator.
+            repeat(6) {
+                if (device.findObject(
+                        By.desc("الشمال — دوس للرجوع لوضع الشمال"),
+                    ) == null &&
+                    device.findObject(By.desc("بوصلة ✓")) == null
+                ) {
+                    tapDesc("بوصلة")
+                    Thread.sleep(800)
+                }
+            }
+            shot(scenario, "ar-compass.png")
+            val north = device.findObject(
+                By.desc("الشمال — دوس للرجوع لوضع الشمال"),
+            )
+            assertTrue(
+                "compass mode / north indicator missing",
+                north != null ||
+                    device.findObject(By.desc("بوصلة ✓")) != null,
+            )
+            north?.click()
+            Thread.sleep(600)
+            assertTrue(
+                "north tap did not return to north-up",
+                device.findObject(By.desc("بوصلة")) != null,
+            )
+
+            // Satellite disk-cache UI in Tools (viewed tiles only,
+            // with the provider-terms explanation).
+            // Open Tools robustly: tap the rail node only while
+            // a panel-only label («وضع اللمس», the same state
+            // signal the other tools test asserts) is absent,
+            // so retries can never toggle the panel closed.
+            // The panel title text node is not reliably exposed
+            // to UiAutomator, which flaked this gate.
+            var toolsOpen = false
+            repeat(6) {
+                if (!toolsOpen) {
+                    if (device.findObject(By.text("وضع اللمس")) == null) {
+                        tapDesc("الأدوات")
+                    }
+                    toolsOpen = device.wait(
+                        Until.hasObject(By.text("وضع اللمس")), 3_000,
+                    )
+                }
+            }
+            shot(scenario, "ar-tools-open-check.png")
+            assertTrue("tools panel did not open", toolsOpen)
+            var cacheText = device.findObject(
+                By.textContains("صور القمر المحفوظة"),
+            )
+            repeat(12) {
+                if (cacheText == null) {
+                    device.swipe(
+                        device.displayWidth / 3, device.displayHeight * 3 / 4,
+                        device.displayWidth / 3, device.displayHeight / 3, 20,
+                    )
+                    Thread.sleep(500)
+                    cacheText = device.findObject(
+                        By.textContains("صور القمر المحفوظة"),
+                    )
+                }
+            }
+            shot(scenario, "ar-satellite-cache.png")
+            assertTrue("satellite cache UI missing in tools", cacheText != null)
+        }
+    }
+}
