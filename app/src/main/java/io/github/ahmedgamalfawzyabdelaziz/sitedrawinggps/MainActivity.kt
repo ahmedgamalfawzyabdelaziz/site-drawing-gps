@@ -453,21 +453,21 @@ private fun RailItem(
     onClick: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.width(68.dp).heightIn(min = 50.dp)
+        modifier = Modifier.width(64.dp).heightIn(min = 44.dp)
             .background(
                 if (selected) Color(0xFF0B4A5C) else Color.Transparent,
                 RoundedCornerShape(12.dp),
             )
             .clickable { onClick() }
             .semantics { contentDescription = description }
-            .padding(vertical = 6.dp),
+            .padding(vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         RailIcon(
             kind,
             if (selected) Cyan else Pale,
-            Modifier.height(22.dp).width(22.dp),
+            Modifier.height(20.dp).width(20.dp),
         )
         Text(
             label,
