@@ -53,6 +53,8 @@ data class DxfDrawing(
     val insUnits: Int?,
     val acadVer: String?,
     val stats: DxfStats,
+    /** Percentile bounds ignoring far outlier entities (fit/bind). */
+    val robustBounds: Bounds? = null,
 )
 
 object Formats {
@@ -547,10 +549,34 @@ object DxfParser {
             entities = entities,
             layers = layers.values.toList(),
             bounds = bounds,
+            robustBounds = bounds?.let { robustBounds(entities, it) },
             insUnits = insUnits,
             acadVer = acadVer,
             stats = DxfStats(unsupported, insertsExpanded, truncated),
         )
+    }
+
+    /**
+     * Fit/bind bounds ignoring far outliers: a few stray entities
+     * (leftover blocks/text far from the site) otherwise inflate
+     * bounds so the drawing opens tiny and auto Red-Belt binding
+     * rejects the span. 1st-99th percentile of points per axis,
+     * adopted only when it shrinks a dimension below half; all
+     * entities stay renderable regardless.
+     */
+    fun robustBounds(entities: List<Entity>, full: Bounds): Bounds {
+        val xs = ArrayList<Double>(); val ys = ArrayList<Double>()
+        for (e in entities) for (p in e.points) {
+            if (p.x.isFinite() && p.y.isFinite()) { xs.add(p.x); ys.add(p.y) }
+        }
+        if (xs.size < 100) return full
+        xs.sort(); ys.sort()
+        fun pct(a: List<Double>, q: Double) =
+            a[((a.size - 1) * q).toInt().coerceIn(0, a.size - 1)]
+        var r = Bounds(pct(xs, 0.01), pct(ys, 0.01), pct(xs, 0.99), pct(ys, 0.99))
+        val padX = r.width * 0.02 + 1.0; val padY = r.height * 0.02 + 1.0
+        r = Bounds(r.minX - padX, r.minY - padY, r.maxX + padX, r.maxY + padY)
+        return if (r.width < full.width * 0.5 || r.height < full.height * 0.5) r else full
     }
 
     /** Metres per drawing unit for $INSUNITS, null when unitless/unknown. */

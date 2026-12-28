@@ -108,6 +108,7 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Measure
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.GpsVisibility
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bindDecisionCode
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
@@ -178,6 +179,8 @@ private data class LoadedDrawing(
     val bitmap: Bitmap?,
     val bounds: Bounds,
     val note: String,
+    /** Robust fit/bind bounds (outliers ignored); = bounds if none. */
+    val fitBounds: Bounds = bounds,
 )
 
 private data class ExtractedPoint(val label: String, val drawing: Pt)
@@ -1003,7 +1006,7 @@ private fun App() {
 
     fun fitView(d: LoadedDrawing) {
         val v = ViewTransform.fit(
-            d.bounds, canvasW.toDouble(), canvasH.toDouble(),
+            d.fitBounds, canvasW.toDouble(), canvasH.toDouble(),
         ).withRotation(
             viewRot, canvasW.toDouble() / 2, canvasH.toDouble() / 2,
         )
@@ -1110,6 +1113,27 @@ private fun App() {
         }
     }
 
+    /**
+     * Auto Red-Belt tie on robust bounds: far outlier entities must
+     * not reject an otherwise on-grid drawing (v0.2.4 report:
+     * drawings opened tiny, no GPS point, no satellite — bounds
+     * inflated, binding refused, nothing explained). A local
+     * 0-based drawing is still never guessed.
+     */
+    fun tryAutoBind(d: LoadedDrawing): Boolean {
+        if (!boundsLookLikeRedBelt(d.fitBounds)) return false
+        val cal = Calibration.fromRedBeltOffset(
+            0.0, 0.0,
+            (d.fitBounds.minX + d.fitBounds.maxX) / 2,
+            (d.fitBounds.minY + d.fitBounds.maxY) / 2,
+        ) ?: return false
+        calibration = cal
+        calibrationNote =
+            "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
+        saveState()
+        return true
+    }
+
     fun onDrawingLoaded(d: LoadedDrawing) {
         drawing = d
         layerVisible.clear()
@@ -1123,21 +1147,7 @@ private fun App() {
         // report: outside drawing by hundreds of metres) can be
         // diagnosed from the log without coordinates.
         val savedCalibration = calibration != null
-        // A drawing already on Red Belt grid coordinates needs no
-        // manual offset: tie it automatically (still needs a known
-        // check point). A local 0-based drawing is never guessed.
-        if (calibration == null && boundsLookLikeRedBelt(d.bounds)) {
-            Calibration.fromRedBeltOffset(
-                0.0, 0.0,
-                (d.bounds.minX + d.bounds.maxX) / 2,
-                (d.bounds.minY + d.bounds.maxY) / 2,
-            )?.let { cal ->
-                calibration = cal
-                calibrationNote =
-                    "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
-                saveState()
-            }
-        }
+        if (calibration == null) tryAutoBind(d)
         DiagLog.log(
             context,
             "drawing: loaded calibration=${calibration != null} " +
@@ -1145,7 +1155,8 @@ private fun App() {
                     savedCalibration -> "saved"
                     calibration != null -> "auto-redbelt"
                     else -> "none"
-                },
+                } + " bind=" + bindDecisionCode(d.bounds, d.fitBounds) +
+                " outlierFit=${d.fitBounds != d.bounds}",
         )
         fitView(d)
         status = d.note
@@ -1177,7 +1188,7 @@ private fun App() {
                     "parse: ok entities=${parsed.entities.size} layers=${parsed.layers.size}",
                 )
                 (context as ComponentActivity).runOnUiThread {
-                    onDrawingLoaded(LoadedDrawing(name, fp, parsed, null, bounds, note))
+                    onDrawingLoaded(LoadedDrawing(name, fp, parsed, null, bounds, note, parsed.robustBounds ?: bounds))
                 }
             } catch (e: Throwable) {
                 DiagLog.log(context, "parse: failed ${e.javaClass.simpleName}: ${e.message}")
@@ -1990,10 +2001,21 @@ private fun App() {
                         color = Amber, fontSize = 14.sp,
                     )
                 }
-                if (bannerExpanded && calibration == null) {
-                    Chip("اربط اللوحة بموقعك") {
-                        showLayers = false
-                        showTools = true
+                if (calibration == null && drawing != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("جرّب الربط التلقائي") {
+                            val d = drawing
+                            if (d != null && tryAutoBind(d)) {
+                                toast("اتربطت اللوحة تلقائيًا بالحزام الأحمر؛ موقعك والقمر هيظهروا")
+                            } else {
+                                toast("الربط التلقائي مش متاح للوحة دي: إحداثياتها مش حزام أحمر. عاير بـ3 نقط من الأدوات")
+                            }
+                            DiagLog.log(context, "calibration: auto-retry bound=${calibration != null}")
+                        }
+                        Chip("اربط اللوحة بموقعك") {
+                            showLayers = false
+                            showTools = true
+                        }
                     }
                 }
             }
@@ -2992,18 +3014,7 @@ private fun App() {
                     Chip("امسح المعايرة وأعد الربط التلقائي") {
                         calibration = null
                         calibrationNote = "لا معايرة بعد"
-                        val d = drawing
-                        if (d != null && boundsLookLikeRedBelt(d.bounds)) {
-                            Calibration.fromRedBeltOffset(
-                                0.0, 0.0,
-                                (d.bounds.minX + d.bounds.maxX) / 2,
-                                (d.bounds.minY + d.bounds.maxY) / 2,
-                            )?.let { cal ->
-                                calibration = cal
-                                calibrationNote =
-                                    "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
-                            }
-                        }
+                        drawing?.let { tryAutoBind(it) }
                         DiagLog.log(
                             context,
                             "calibration: reset source=" +
@@ -3017,6 +3028,16 @@ private fun App() {
                                 "اتمسحت المعايرة؛ عاير اللوحة من جديد"
                             },
                         )
+                    }
+                }
+                if (calibration == null && drawing != null) {
+                    Chip("جرّب الربط التلقائي (حزام أحمر)") {
+                        val d = drawing
+                        if (d != null && tryAutoBind(d)) {
+                            toast("اتربطت اللوحة تلقائيًا؛ موقعك والقمر هيظهروا")
+                        } else {
+                            toast("إحداثيات اللوحة مش حزام أحمر، فالربط التلقائي مش متاح. عاير بـ3 نقط تحت")
+                        }
                     }
                 }
                 Text(

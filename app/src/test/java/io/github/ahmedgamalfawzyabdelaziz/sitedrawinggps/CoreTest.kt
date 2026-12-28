@@ -16,6 +16,7 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.GpsVisibility
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Measure
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bindDecisionCode
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
@@ -403,6 +404,34 @@ class CoreTest {
         )
         assertTrue(!boundsLookLikeRedBelt(Bounds(0.0, 0.0, 1_000.0, 975.0)))
         assertTrue(!boundsLookLikeRedBelt(Bounds(-20.0, -10.0, 165.0, 60.0)))
+    }
+
+    @Test
+    fun outlierEntitiesDoNotInflateFitOrBlockAutoBind() {
+        // v0.2.4 phone report: drawings opened tiny, no GPS point,
+        // no satellite. Far stray entities inflated bounds past the
+        // auto-bind span limit. Robust bounds must recover the site.
+        val entities = (0 until 200).map { i ->
+            Entity("LINE", "0", listOf(
+                Pt(637_000.0 + i * 5, 814_000.0 + i * 5),
+                Pt(637_005.0 + i * 5, 814_005.0 + i * 5),
+            ))
+        } + Entity("LINE", "0", listOf(Pt(0.0, 0.0), Pt(10.0, 10.0)))
+        val full = Bounds(0.0, 0.0, 638_000.0, 815_000.0)
+        assertTrue(!boundsLookLikeRedBelt(full))
+        val robust = DxfParser.robustBounds(entities, full)
+        assertTrue("robust=$robust", boundsLookLikeRedBelt(robust))
+        assertTrue(robust.width < 2_000)
+        assertEquals("auto-redbelt-robust", bindDecisionCode(full, robust))
+        // Local drawing: clear unbound code, never guessed.
+        val local = Bounds(0.0, 0.0, 1_000.0, 975.0)
+        assertEquals("none-local", bindDecisionCode(local, local))
+        // Uniform drawing: robust bounds stay the full bounds.
+        val uniform = (0 until 200).map { i ->
+            Entity("LINE", "0", listOf(Pt(i * 5.0, i * 5.0), Pt(i * 5.0 + 5, i * 5.0 + 5)))
+        }
+        val ub = Bounds(0.0, 0.0, 1_000.0, 1_000.0)
+        assertEquals(ub, DxfParser.robustBounds(uniform, ub))
     }
 
     @Test

@@ -180,6 +180,15 @@ fun gpsVisibility(
  * local 0-based drawing returns false: its offset cannot be guessed
  * and must never be faked.
  */
+/** Stable log code for a binding decision (no coordinates). */
+fun bindDecisionCode(full: Bounds, robust: Bounds): String = when {
+    boundsLookLikeRedBelt(robust) && robust != full -> "auto-redbelt-robust"
+    boundsLookLikeRedBelt(robust) -> "auto-redbelt"
+    robust.width >= 100_000 || robust.height >= 100_000 -> "none-large-span"
+    (robust.minX + robust.maxX) / 2 in 250_000.0..950_000.0 -> "none-off-grid"
+    else -> "none-local"
+}
+
 fun boundsLookLikeRedBelt(bounds: Bounds): Boolean {
     val cx = (bounds.minX + bounds.maxX) / 2
     val cy = (bounds.minY + bounds.maxY) / 2
