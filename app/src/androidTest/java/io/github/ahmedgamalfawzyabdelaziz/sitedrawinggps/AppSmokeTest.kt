@@ -2198,9 +2198,9 @@ class AppSmokeTest {
             )
             assertTrue("search field missing", field != null)
             field.click()
-            Thread.sleep(500)
-            field.text = "12"
-            Thread.sleep(900)
+            Thread.sleep(600)
+            device.executeShellCommand("input text 12")
+            Thread.sleep(1_200)
             // Result row "12 — طبقة ..." (exact plot first).
             val result = device.wait(
                 Until.findObject(By.textContains("12 — طبقة")), 5_000,

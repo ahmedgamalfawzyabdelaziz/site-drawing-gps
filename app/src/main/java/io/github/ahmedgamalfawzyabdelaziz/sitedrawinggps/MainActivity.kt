@@ -453,7 +453,7 @@ private fun RailItem(
     onClick: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.width(68.dp).heightIn(min = 58.dp)
+        modifier = Modifier.width(68.dp).heightIn(min = 50.dp)
             .background(
                 if (selected) Color(0xFF0B4A5C) else Color.Transparent,
                 RoundedCornerShape(12.dp),
@@ -467,7 +467,7 @@ private fun RailItem(
         RailIcon(
             kind,
             if (selected) Cyan else Pale,
-            Modifier.height(26.dp).width(26.dp),
+            Modifier.height(22.dp).width(22.dp),
         )
         Text(
             label,
@@ -3023,6 +3023,8 @@ private fun App() {
             Column(
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .padding(end = 8.dp)
+                    .fillMaxHeight(0.96f)
+                    .verticalScroll(rememberScrollState())
                     .background(NavyPanel, RoundedCornerShape(16.dp))
                     .border(1.dp, Color(0xFF1E4A66), RoundedCornerShape(16.dp))
                     .padding(vertical = 6.dp),
