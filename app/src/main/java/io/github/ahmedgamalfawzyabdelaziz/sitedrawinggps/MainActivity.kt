@@ -598,6 +598,16 @@ private fun App() {
             ?.getBooleanExtra("debug_install_gate", false) == true
         debuggable && wanted
     }
+    // Changing REQUEST_INSTALL_PACKAGES via appops kills the
+    // app process, so the emulator gate cannot grant it live;
+    // this debug-only extra stands in for the granted state in
+    // the gate decision. Release builds ignore it.
+    val debugGateGranted = remember {
+        debugInstallGate && (context as? ComponentActivity)?.intent
+            ?.getBooleanExtra("debug_install_gate_granted", false) == true
+    }
+    fun installAllowed(): Boolean =
+        canInstallUpdates(context) || debugGateGranted
     LaunchedEffect(Unit) {
         if (debugInstallGate) {
             val dir = java.io.File(context.cacheDir, "update")
@@ -615,7 +625,7 @@ private fun App() {
                 "9.9.9", "https://example.invalid/debug.apk", null,
             )
             installPermissionNeeded =
-                installGate(canInstallUpdates(context)) ==
+                installGate(installAllowed()) ==
                     InstallGate.NEEDS_PERMISSION
             updateState = if (installPermissionNeeded) {
                 INSTALL_PERMISSION_EXPLANATION
@@ -810,7 +820,7 @@ private fun App() {
         when (
             pendingInstallAction(
                 hasPendingApk = pendingInstallApk != null,
-                canRequestInstalls = canInstallUpdates(context),
+                canRequestInstalls = installAllowed(),
             )
         ) {
             PendingInstallAction.CONTINUE -> {
@@ -842,7 +852,7 @@ private fun App() {
         // continue it instead of downloading again.
         val pending = pendingInstallApk
         if (pending != null) {
-            if (canInstallUpdates(context)) {
+            if (installAllowed()) {
                 installPermissionNeeded = false
                 pendingInstallApk = null
                 updateState = "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
@@ -910,7 +920,7 @@ private fun App() {
                     return@thread
                 }
                 DiagLog.log(context, "update: verified v${info.version}")
-                if (installGate(canInstallUpdates(context)) ==
+                if (installGate(installAllowed()) ==
                     InstallGate.NEEDS_PERMISSION
                 ) {
                     // Verified but Android will block the

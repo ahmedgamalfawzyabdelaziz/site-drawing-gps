@@ -1593,41 +1593,39 @@ class AppSmokeTest {
                     )
                 }
                 shot(scenario, "ar-install-permission-denied.png")
-                // Grant while backgrounded, then foreground
-                // return must continue to the system installer
-                // with the pending APK. Evidence is the log
-                // outcome codes (the dummy APK only reaches the
-                // installer's parse-error dialog, and driving
-                // that dialog crashed the instrumentation
-                // process on this image).
+                // Granted state: changing the appop live kills
+                // the app process (Android behaviour, seen in
+                // logcat), so relaunch with the debug-only
+                // granted extra standing in for the system
+                // grant; the installer intent itself is real.
                 device.pressHome()
                 Thread.sleep(1_000)
-                setInstallAppOp("allow")
-                assertTrue(
-                    "appop allow did not grant install permission",
-                    canInstallUpdates(context),
-                )
                 device.executeShellCommand(
-                    "am start --activity-reorder-to-front " +
-                        "-n $pkg/.MainActivity",
+                    "am start --activity-clear-top " +
+                        "-n $pkg/.MainActivity " +
+                        "--ez debug_install_gate true " +
+                        "--ez debug_install_gate_granted true",
                 )
+                assertTrue(
+                    "granted state did not show install button",
+                    device.wait(
+                        Until.hasObject(By.text("نزّل وثبّت")),
+                        15_000,
+                    ),
+                )
+                val installBtn = device.findObject(
+                    By.desc("نزّل وثبّت"),
+                ) ?: device.findObject(By.text("نزّل وثبّت"))
+                val ib = installBtn!!.visibleBounds
+                device.click(ib.centerX(), ib.centerY())
                 var log = ""
                 val deadline2 = System.currentTimeMillis() + 20_000
                 while (System.currentTimeMillis() < deadline2) {
                     log = File(context.filesDir, "diagnostics.txt")
                         .takeIf { it.exists() }?.readText() ?: ""
-                    if (log.contains("permission-granted-continue") &&
-                        log.contains("installer-opened")
-                    ) {
-                        break
-                    }
+                    if (log.contains("installer-opened")) break
                     Thread.sleep(500)
                 }
-                assertTrue(
-                    "granted-continue not logged after return; " +
-                        "foreground=${device.currentPackageName}",
-                    log.contains("permission-granted-continue"),
-                )
                 assertTrue(
                     "installer-opened not logged after grant; " +
                         "foreground=${device.currentPackageName}",
