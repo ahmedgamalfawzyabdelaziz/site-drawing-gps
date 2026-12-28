@@ -1725,11 +1725,30 @@ class AppSmokeTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
             openSample(device)
+            // Nodes go stale while the viewer recomposes (render
+            // loop); every tap re-finds and retries instead of
+            // trusting one accessibility snapshot.
+            fun safeTap(find: () -> androidx.test.uiautomator.UiObject2?): Boolean {
+                repeat(4) {
+                    try {
+                        val obj = find() ?: return false
+                        val b = obj.visibleBounds
+                        device.click(b.centerX(), b.centerY())
+                        Thread.sleep(700)
+                        return true
+                    } catch (
+                        _: androidx.test.uiautomator.StaleObjectException
+                    ) {
+                        Thread.sleep(400)
+                    }
+                }
+                return false
+            }
             fun tapDesc(desc: String) {
-                val obj = device.wait(Until.findObject(By.desc(desc)), 5_000)
-                assertTrue("rail item missing: $desc", obj != null)
-                obj.click()
-                Thread.sleep(700)
+                val ok = safeTap {
+                    device.wait(Until.findObject(By.desc(desc)), 5_000)
+                }
+                assertTrue("rail item missing: $desc", ok)
             }
             // Satellite on/off; log is ground truth (the
             // accessibility tree lags the dynamic description).
@@ -1742,7 +1761,7 @@ class AppSmokeTest {
             var satOn = false
             repeat(3) {
                 if (!satOn) {
-                    device.findObject(By.desc("قمر صناعي"))?.click()
+                    safeTap { device.findObject(By.desc("قمر صناعي")) }
                     Thread.sleep(800)
                     satOn = device.findObject(
                         By.desc("قمر صناعي ✓"),
@@ -1751,21 +1770,16 @@ class AppSmokeTest {
                 }
             }
             assertTrue("satellite did not toggle on", satOn)
-            device.findObject(By.desc("قمر صناعي ✓"))?.click()
-                ?: device.findObject(By.desc("قمر صناعي"))?.click()
-            Thread.sleep(700)
+            if (!safeTap { device.findObject(By.desc("قمر صناعي ✓")) }) {
+                safeTap { device.findObject(By.desc("قمر صناعي")) }
+            }
             // Measure on/off.
             tapDesc("قياس")
             tapDesc("قياس")
             // Compass on/off (emulator sensor may be absent; the
             // toggle must still respond without crashing).
             tapDesc("بوصلة")
-            device.findObject(By.desc("بوصلة ✓"))?.let {
-                device.click(
-                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
-                )
-                Thread.sleep(700)
-            }
+            safeTap { device.findObject(By.desc("بوصلة ✓")) }
             // Fit + locate respond.
             tapDesc("ملاءمة الشاشة")
             tapDesc("حدّد مكاني")
@@ -1775,12 +1789,7 @@ class AppSmokeTest {
                 "layers panel missing",
                 device.wait(Until.hasObject(By.text("الطبقات")), 5_000),
             )
-            // Coordinate click: node can go stale mid-recompose.
-            device.findObject(By.text("إغلاق"))?.let {
-                device.click(
-                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
-                )
-            }
+            safeTap { device.findObject(By.text("إغلاق")) }
             Thread.sleep(600)
             // Tools panel: touch modes + update check present.
             tapDesc("الأدوات")
@@ -1798,12 +1807,7 @@ class AppSmokeTest {
             }
             assertTrue("update check missing in tools", foundUpdate)
             shot(scenario, "all-tools.png")
-            // Coordinate click: node can go stale mid-recompose.
-            device.findObject(By.text("إغلاق"))?.let {
-                device.click(
-                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
-                )
-            }
+            safeTap { device.findObject(By.text("إغلاق")) }
             Thread.sleep(600)
             // Log button present in bottom strip.
             assertTrue(
