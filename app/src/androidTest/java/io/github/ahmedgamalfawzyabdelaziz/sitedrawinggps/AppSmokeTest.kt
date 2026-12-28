@@ -879,12 +879,12 @@ class AppSmokeTest {
                 // the emulator default fix wins the race.
                 val insideB = cal.drawingToLatLon(54.0, 29.0)
                 var insideOk = false
-                repeat(12) {
+                repeat(30) {
                     if (!insideOk) {
                         inject(inside.lat, inside.lon)
-                        Thread.sleep(700)
+                        Thread.sleep(500)
                         inject(insideB.lat, insideB.lon)
-                        Thread.sleep(700)
+                        Thread.sleep(500)
                         insideOk = device.findObject(
                             By.descContains("بره حدود اللوحة"),
                         ) == null && device.findObject(
