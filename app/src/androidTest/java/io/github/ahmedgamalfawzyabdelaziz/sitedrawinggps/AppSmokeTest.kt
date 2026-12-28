@@ -1640,4 +1640,76 @@ class AppSmokeTest {
             setInstallAppOp("default")
         }
     }
+
+    @Test
+    fun everyRailButtonAndToolResponds() {
+        // Full-path sweep (user request 2026-12-28: test every
+        // button/tool end to end): sample open, every rail item
+        // toggles, layers panel, tools panel sections, fit, log.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            fun tapDesc(desc: String) {
+                val obj = device.wait(Until.findObject(By.desc(desc)), 5_000)
+                assertTrue("rail item missing: $desc", obj != null)
+                device.click(
+                    obj.visibleBounds.centerX(),
+                    obj.visibleBounds.centerY(),
+                )
+                Thread.sleep(700)
+            }
+            // Satellite on/off.
+            tapDesc("قمر صناعي")
+            tapDesc("قمر صناعي ✓")
+            // Measure on/off.
+            tapDesc("قياس")
+            tapDesc("قياس")
+            // Compass on/off (emulator sensor may be absent; the
+            // toggle must still respond without crashing).
+            tapDesc("بوصلة")
+            device.findObject(By.desc("بوصلة ✓"))?.let {
+                device.click(
+                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
+                )
+                Thread.sleep(700)
+            }
+            // Fit + locate respond.
+            tapDesc("ملاءمة الشاشة")
+            tapDesc("حدّد مكاني")
+            // Layers panel opens and closes.
+            tapDesc("الطبقات")
+            assertTrue(
+                "layers panel missing",
+                device.wait(Until.hasObject(By.text("الطبقات")), 5_000),
+            )
+            device.findObject(By.text("إغلاق"))?.click()
+            Thread.sleep(600)
+            // Tools panel: touch modes + update check present.
+            tapDesc("الأدوات")
+            assertTrue(
+                "tools panel missing",
+                device.wait(Until.hasObject(By.text("وضع اللمس")), 5_000),
+            )
+            var foundUpdate = false
+            repeat(8) {
+                if (device.findObject(By.text("تحقق من التحديثات")) != null) {
+                    foundUpdate = true
+                }
+                device.swipe(500, 1600, 500, 700, 20)
+                Thread.sleep(400)
+            }
+            assertTrue("update check missing in tools", foundUpdate)
+            shot(scenario, "all-tools.png")
+            device.findObject(By.text("إغلاق"))?.click()
+            Thread.sleep(600)
+            // Log button present in bottom strip.
+            assertTrue(
+                "log button missing",
+                device.findObject(By.desc("السجل")) != null,
+            )
+        }
+    }
 }

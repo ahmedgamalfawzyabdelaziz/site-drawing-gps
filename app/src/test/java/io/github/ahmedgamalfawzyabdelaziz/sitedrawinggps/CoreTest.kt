@@ -699,4 +699,63 @@ class CoreTest {
         assertTrue(INSTALL_PERMISSION_EXPLANATION.contains("اسمح بالتثبيت"))
         assertTrue(INSTALL_PERMISSION_STILL_DENIED.contains("لسه السماح"))
     }
+
+    @Test
+    fun arabicShxHatchDimensionAttribAndEntityColor() {
+        // Synthetic fixture for the 2026-12-28 phone report classes:
+        // legacy Arabic SHX key text, HATCH boundaries, DIMENSION
+        // anonymous-block graphics, ATTRIB values, entity colour.
+        fun dxf(vararg lines: String) = lines.joinToString("\n")
+        val text = dxf(
+            "0", "SECTION", "2", "TABLES",
+            "0", "STYLE", "2", "AR", "3", "xarb.shx",
+            "0", "LAYER", "2", "L1", "62", "7", "70", "0",
+            "0", "ENDSEC",
+            "0", "SECTION", "2", "BLOCKS",
+            "0", "BLOCK", "2", "*D1", "10", "0", "20", "0",
+            "0", "LINE", "8", "L1", "10", "0", "20", "0", "11", "10", "21", "0",
+            "0", "TEXT", "8", "L1", "7", "AR", "10", "1", "20", "1",
+            "40", "2", "1", "'vdR fuvQ 12 ljv",
+            "0", "ENDBLK",
+            "0", "BLOCK", "2", "B1", "10", "0", "20", "0",
+            "0", "ATTDEF", "8", "L1", "10", "0", "20", "0", "40", "2",
+            "1", "TAG", "2", "TAG",
+            "0", "ENDBLK",
+            "0", "ENDSEC",
+            "0", "SECTION", "2", "ENTITIES",
+            "0", "DIMENSION", "8", "L1", "2", "*D1",
+            "0", "INSERT", "8", "L1", "2", "B1", "10", "50", "20", "50",
+            "0", "ATTRIB", "8", "L1", "7", "AR", "10", "50", "20", "52",
+            "40", "2", "1", "jvHS",
+            "0", "SEQEND",
+            "0", "HATCH", "8", "L1", "62", "1",
+            "91", "1", "92", "2", "72", "0", "73", "1", "93", "4",
+            "10", "0", "20", "10", "10", "10", "20", "10",
+            "10", "10", "20", "20", "10", "0", "20", "20",
+            "97", "0", "75", "0",
+            "0", "LINE", "8", "L1", "62", "3",
+            "10", "0", "20", "30", "11", "5", "21", "30",
+            "0", "ENDSEC", "0", "EOF",
+        )
+        val d = DxfParser.parse(text)
+        val texts = d.entities.mapNotNull { it.text }
+        assertTrue(texts.any { it == "طريق بعرض 12 متر" })
+        assertTrue(texts.any { it == "تراس" })
+        assertTrue(texts.none { it == "TAG" })
+        // Dimension block line expanded.
+        assertTrue(d.entities.any {
+            it.type == "line" && it.points == listOf(Pt(0.0, 0.0), Pt(10.0, 0.0))
+        })
+        // Hatch boundary rendered as closed polyline with entity colour.
+        val hatch = d.entities.first { it.closed && it.points.size == 4 }
+        assertEquals(10.0, hatch.points.minOf { it.y }, 1e-9)
+        assertTrue(hatch.colorArgb != 0L)
+        // Entity ACI colour override kept.
+        val colored = d.entities.first {
+            it.type == "line" && it.points.first() == Pt(0.0, 30.0)
+        }
+        assertTrue(colored.colorArgb != 0L)
+        assertEquals("ممر بعرض 8 م", DxfParser.decodeArabicShx("llv fuvQ 8 L"))
+        assertEquals("12.45", DxfParser.decodeArabicShx("12.45"))
+    }
 }

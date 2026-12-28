@@ -1616,6 +1616,15 @@ private fun App() {
                         } else {
                             smoothHeadingDeg(prev, heading, 0.18)
                         }
+                        // Ignore sub-degree jitter: every state
+                        // write recomposes the whole viewer and
+                        // recomputes satellite tiles, which lagged
+                        // zoom with compass+satellite on.
+                        if (prev != null) {
+                            var diff = normalizeDeg(smoothed - prev)
+                            if (diff > 180.0) diff -= 360.0
+                            if (kotlin.math.abs(diff) < 0.4) return
+                        }
                         headingDeg = smoothed
                         val v = currentView().withRotation(
                             -smoothed,
@@ -1654,77 +1663,122 @@ private fun App() {
         }
     }
 
-    // Re-rasterise in the background when the settled view leaves the
-    // current bitmap's coverage/zoom, layers change, or a new drawing
-    // loads. Gestures restart this effect, so rendering waits for the
-    // view to settle; the old bitmap keeps moving smoothly meanwhile.
+    // Re-rasterise in the background when the view leaves the
+    // current bitmap's coverage/zoom, layers change, or a new
+    // drawing loads. This is a polling loop, NOT an effect keyed
+    // on the view: in compass mode heading updates change
+    // viewOx/viewOy/viewRot many times a second, and an effect
+    // keyed on them was cancelled and restarted before its settle
+    // delay ever elapsed, so the bitmap was never re-rasterised
+    // while compass was on — zooming out showed only the old
+    // zoomed-in patch and zooming in stayed pixelated until
+    // compass was turned off (phone report 2026-12-28).
     val layerKey = layerVisible.entries.fold(17) { acc, e ->
         acc * 31 + e.key.hashCode() + if (e.value) 1 else 0
     }
     val effectiveAlpha = if (satelliteOn) drawingAlpha else 1f
-    LaunchedEffect(
-        drawing, canvasW, canvasH, layerKey, effectiveAlpha,
-        viewScale, viewOx, viewOy, viewRot, headingUp,
-    ) {
+    LaunchedEffect(drawing, layerKey, effectiveAlpha) {
         val d = drawing
         val vector = d?.vector
         if (d == null || vector == null) {
             rendered = null
             return@LaunchedEffect
         }
-        if (canvasW <= 1f || canvasH <= 1f) return@LaunchedEffect
-        val cur = rendered
-        val need = cur == null || cur.fingerprint != d.fingerprint ||
-            cur.layerKey != layerKey ||
-            cur.alphaBucket != (effectiveAlpha * 20).toInt() ||
-            !cur.covers(viewScale, viewOx, viewOy, canvasW, canvasH, viewRot)
-        if (!need) return@LaunchedEffect
-        if (cur != null && cur.fingerprint == d.fingerprint) {
-            kotlinx.coroutines.delay(160)
-        }
-        val gen = ++renderGen[0]
-        rendering = true
-        try {
-            val index = if (vectorIndexFp == d.fingerprint) {
-                vectorIndex!!
-            } else {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    EntityIndex(vector)
-                }.also {
-                    vectorIndex = it
-                    vectorIndexFp = d.fingerprint
+        var lastScale = -1.0
+        var stableChecks = 0
+        while (true) {
+            val cur = rendered
+            val need = canvasW > 1f && canvasH > 1f && (
+                cur == null || cur.fingerprint != d.fingerprint ||
+                    cur.layerKey != layerKey ||
+                    cur.alphaBucket != (effectiveAlpha * 20).toInt() ||
+                    !cur.covers(
+                        viewScale, viewOx, viewOy,
+                        canvasW, canvasH, viewRot,
+                    )
+                )
+            if (!need) {
+                stableChecks = 0
+                kotlinx.coroutines.delay(120)
+                continue
+            }
+            // Wait for the zoom to settle briefly so a pinch does
+            // not rasterise every intermediate scale, but never
+            // let continuous heading jitter starve the render:
+            // scale stability is what matters, not offset/rotation.
+            if (cur != null && cur.fingerprint == d.fingerprint &&
+                kotlin.math.abs(viewScale - lastScale) >
+                viewScale * 0.02
+            ) {
+                lastScale = viewScale
+                stableChecks = 0
+                kotlinx.coroutines.delay(90)
+                continue
+            }
+            if (cur != null && cur.fingerprint == d.fingerprint &&
+                ++stableChecks < 2
+            ) {
+                kotlinx.coroutines.delay(90)
+                continue
+            }
+            stableChecks = 0
+            val gen = ++renderGen[0]
+            val snapScale = viewScale
+            val snapOx = viewOx
+            val snapOy = viewOy
+            val snapRot = viewRot
+            val snapW = canvasW
+            val snapH = canvasH
+            rendering = true
+            try {
+                val index = if (vectorIndexFp == d.fingerprint) {
+                    vectorIndex!!
+                } else {
+                    kotlinx.coroutines.withContext(
+                        kotlinx.coroutines.Dispatchers.Default,
+                    ) {
+                        EntityIndex(vector)
+                    }.also {
+                        vectorIndex = it
+                        vectorIndexFp = d.fingerprint
+                    }
                 }
+                val visibleLayer = BooleanArray(vector.layers.size) { i ->
+                    layerVisible[vector.layers[i].name] != false
+                }
+                val result = kotlinx.coroutines.withContext(renderDispatcher) {
+                    renderVector(
+                        index, visibleLayer, d.fingerprint, layerKey,
+                        effectiveAlpha, snapScale, snapOx, snapOy,
+                        snapW, snapH,
+                        isCurrent = { gen == renderGen[0] },
+                        rotationDeg = snapRot,
+                        // Wider margin in compass mode so rotating
+                        // the phone does not expose unrendered corners.
+                        marginFrac = if (headingUp) 0.55 else 0.3,
+                    )
+                }
+                if (result != null && gen == renderGen[0]) {
+                    rendered = result
+                    DiagLog.log(
+                        context,
+                        "render: entities=${index.size} " +
+                            "drawn=${result.drawn} " +
+                            "lodSkipped=${result.lodSkipped} " +
+                            "culled=${result.culled} " +
+                            "ms=${result.renderMs}",
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                DiagLog.logThrowable(context, "render: stage=failed", e)
+                status = "تعذر رسم اللوحة: " +
+                    (e.message ?: e.javaClass.simpleName)
+                kotlinx.coroutines.delay(1000)
+            } finally {
+                if (gen == renderGen[0]) rendering = false
             }
-            val visibleLayer = BooleanArray(vector.layers.size) { i ->
-                layerVisible[vector.layers[i].name] != false
-            }
-            val result = kotlinx.coroutines.withContext(renderDispatcher) {
-                renderVector(
-                    index, visibleLayer, d.fingerprint, layerKey,
-                    effectiveAlpha, viewScale, viewOx, viewOy, canvasW, canvasH,
-                    isCurrent = { gen == renderGen[0] },
-                    rotationDeg = viewRot,
-                    // Wider margin in compass mode so rotating the
-                    // phone does not expose unrendered corners.
-                    marginFrac = if (headingUp) 0.55 else 0.3,
-                )
-            }
-            if (result != null && gen == renderGen[0]) {
-                rendered = result
-                DiagLog.log(
-                    context,
-                    "render: entities=${index.size} drawn=${result.drawn} " +
-                        "lodSkipped=${result.lodSkipped} culled=${result.culled} " +
-                        "ms=${result.renderMs}",
-                )
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            DiagLog.logThrowable(context, "render: stage=failed", e)
-            status = "تعذر رسم اللوحة: ${e.message ?: e.javaClass.simpleName}"
-        } finally {
-            if (gen == renderGen[0]) rendering = false
         }
     }
 
@@ -3398,6 +3452,13 @@ private fun evictTileCache(context: Context) {
     files.filter { it.name in doomed }.forEach { it.delete() }
 }
 
+// Bounded tile downloads: an unbounded thread per tile during a
+// zoom burst competed with rendering and starved the UI.
+private val tileExecutor = java.util.concurrent.Executors
+    .newFixedThreadPool(4) { r ->
+        Thread(r, "satellite-tile").apply { isDaemon = true }
+    }
+
 private fun fetchTile(
     context: Context,
     key: String, z: Int, tx: Int, ty: Int,
@@ -3405,7 +3466,7 @@ private fun fetchTile(
 ) {
     if (cache.containsKey(key)) return
     cache[key] = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) // in-flight marker
-    thread {
+    tileExecutor.execute {
         try {
             // Cache-first: a viewed tile reopens from the device
             // with no internet at all.
@@ -3419,7 +3480,7 @@ private fun fetchTile(
                     file.setLastModified(System.currentTimeMillis())
                     cache[key] = bmp
                     DiagLog.log(context, "satellite: cache hit z=$z")
-                    return@thread
+                    return@execute
                 }
                 file.delete()
             }
@@ -3468,9 +3529,15 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
     val vt = ViewTransform(viewScale, viewOx, viewOy, viewRot)
     fun toDrawing(sx: Float, sy: Float): Pt =
         vt.screenToDrawing(sx.toDouble(), sy.toDouble())
+    // One tile ring of margin around the viewport so panning or
+    // zooming does not expose a hard-edged rectangle of imagery
+    // with dark surroundings while edge tiles load (phone
+    // report 2026-12-28).
+    val mx = width * 0.3f
+    val my = height * 0.3f
     val corners = listOf(
-        toDrawing(0f, 0f), toDrawing(width, 0f),
-        toDrawing(0f, height), toDrawing(width, height),
+        toDrawing(-mx, -my), toDrawing(width + mx, -my),
+        toDrawing(-mx, height + my), toDrawing(width + mx, height + my),
     ).map { cal.drawingToLatLon(it.x, it.y) }
     val centre = cal.drawingToLatLon(
         toDrawing(width / 2, height / 2).x,
@@ -3478,9 +3545,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
     )
     // Metres per screen pixel -> tile zoom (256px tiles, equator scale).
     val metresPerPixel = cal.scale() / viewScale
-    val z = tileZoomFor(metresPerPixel, centre.lat)
-    onTileZoom(z)
-    val n = 2.0.pow(z)
+    var z = tileZoomFor(metresPerPixel, centre.lat)
+    var n = 2.0.pow(z)
     fun tileX(lon: Double): Double = (lon + 180.0) / 360.0 * n
     fun tileY(lat: Double): Double {
         val rad = lat * Math.PI / 180
@@ -3491,11 +3557,22 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
         val v = Math.PI * (1 - 2 * ty / n)
         return Math.atan(sinh(v)) * 180 / Math.PI
     }
-    val minTx = floor(corners.minOf { tileX(it.lon) }).toInt()
-    val maxTx = floor(corners.maxOf { tileX(it.lon) }).toInt()
-    val minTy = floor(corners.minOf { tileY(it.lat) }).toInt()
-    val maxTy = floor(corners.maxOf { tileY(it.lat) }).toInt()
-    if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 96) return
+    var minTx = floor(corners.minOf { tileX(it.lon) }).toInt()
+    var maxTx = floor(corners.maxOf { tileX(it.lon) }).toInt()
+    var minTy = floor(corners.minOf { tileY(it.lat) }).toInt()
+    var maxTy = floor(corners.maxOf { tileY(it.lat) }).toInt()
+    // Too many tiles: step down a zoom level instead of drawing
+    // nothing at all.
+    while ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 96 && z > 1) {
+        z--
+        n = 2.0.pow(z)
+        minTx = floor(corners.minOf { tileX(it.lon) }).toInt()
+        maxTx = floor(corners.maxOf { tileX(it.lon) }).toInt()
+        minTy = floor(corners.minOf { tileY(it.lat) }).toInt()
+        maxTy = floor(corners.maxOf { tileY(it.lat) }).toInt()
+    }
+    if ((maxTx - minTx + 1) * (maxTy - minTy + 1) > 160) return
+    onTileZoom(z)
     fun sp(x: Double, y: Double): Offset {
         val q = vt.drawingToScreen(Pt(x, y))
         return Offset(q.x.toFloat(), q.y.toFloat())
@@ -3515,17 +3592,74 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSatellite(
             var srcH = 0f
             if (bitmap == null || bitmap.width <= 1) {
                 if (bitmap == null) requestTile(key, z, wrappedTx, ty)
-                if (z > 1) {
-                    val parent = cache["${z - 1}/${wrappedTx / 2}/${ty / 2}"]
+                // Ancestor fallback up to 4 levels: zooming in
+                // keeps coarser imagery live instead of a dark
+                // rectangle while sharper tiles download.
+                var level = 1
+                while (level <= 4 && z - level >= 1 &&
+                    (bitmap == null || bitmap.width <= 1)
+                ) {
+                    val div = 1 shl level
+                    val parent = cache[
+                        "${z - level}/${wrappedTx / div}/${ty / div}"
+                    ]
                     if (parent != null && parent.width > 1) {
                         bitmap = parent
-                        srcW = parent.width / 2f
-                        srcH = parent.height / 2f
-                        srcX = (wrappedTx % 2) * srcW
-                        srcY = (ty % 2) * srcH
+                        srcW = parent.width / div.toFloat()
+                        srcH = parent.height / div.toFloat()
+                        srcX = (wrappedTx % div) * srcW
+                        srcY = (ty % div) * srcH
                     }
+                    level++
                 }
-                if (bitmap == null || bitmap.width <= 1) continue
+                if (bitmap == null || bitmap.width <= 1) {
+                    // Descendant fallback: zooming out, draw the
+                    // four cached child tiles into the quadrants.
+                    var drewChild = false
+                    for (qx in 0..1) {
+                        for (qy in 0..1) {
+                            val child = cache[
+                                "${z + 1}/${wrappedTx * 2 + qx}/" +
+                                    "${ty * 2 + qy}"
+                            ]
+                            if (child == null || child.width <= 1) continue
+                            val nwC = cal.latLonToDrawing(
+                                latOf(ty + qy / 2.0),
+                                lonOf(tx + qx / 2.0),
+                            )
+                            val neC = cal.latLonToDrawing(
+                                latOf(ty + qy / 2.0),
+                                lonOf(tx + (qx + 1) / 2.0),
+                            )
+                            val swC = cal.latLonToDrawing(
+                                latOf(ty + (qy + 1) / 2.0),
+                                lonOf(tx + qx / 2.0),
+                            )
+                            drawIntoCanvas { canvas ->
+                                val matrix = Matrix()
+                                val src = floatArrayOf(
+                                    0f, 0f, child.width.toFloat(), 0f,
+                                    0f, child.height.toFloat(),
+                                )
+                                val dst = floatArrayOf(
+                                    sp(nwC.x, nwC.y).x, sp(nwC.x, nwC.y).y,
+                                    sp(neC.x, neC.y).x, sp(neC.x, neC.y).y,
+                                    sp(swC.x, swC.y).x, sp(swC.x, swC.y).y,
+                                )
+                                matrix.setPolyToPoly(src, 0, dst, 0, 3)
+                                canvas.nativeCanvas.drawBitmap(
+                                    child, matrix,
+                                    Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                                        this.alpha = (alpha.coerceIn(0f, 1f) * 255).toInt()
+                                    },
+                                )
+                            }
+                            drewChild = true
+                        }
+                    }
+                    if (drewChild) continue
+                    continue
+                }
             }
             if (srcW == 0f) {
                 srcW = bitmap.width.toFloat()

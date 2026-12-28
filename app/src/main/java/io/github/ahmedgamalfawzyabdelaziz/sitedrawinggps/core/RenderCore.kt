@@ -57,10 +57,10 @@ class EntityIndex(val drawing: DxfDrawing) {
             bbox[i * 4 + 3] = maxY.toFloat()
             val li = layerPos[e.layer] ?: -1
             layerIndex[i] = li
-            colorArgb[i] = (if (li >= 0) {
-                drawing.layers[li].colorArgb
-            } else {
-                0xFFE8E8ED
+            colorArgb[i] = (when {
+                e.colorArgb != 0L -> e.colorArgb
+                li >= 0 -> drawing.layers[li].colorArgb
+                else -> 0xFFE8E8ED
             }).toInt()
 
             val cx0 = ((minX - bounds.minX) / cellW).toInt().coerceIn(0, cols - 1)

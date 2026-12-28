@@ -82,7 +82,7 @@ class RenderedVector(
         rotationDeg: Double = 0.0,
     ): Boolean {
         val k = viewScale / scale
-        if (k < 0.7 || k > 1.4) return false
+        if (k < 0.75 || k > 1.3) return false
         val left = viewOx + (bx - ox) * k
         val top = viewOy - (oy - by) * k
         val right = left + bitmap.width / res * k

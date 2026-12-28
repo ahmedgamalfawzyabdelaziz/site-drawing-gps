@@ -31,6 +31,8 @@ data class Entity(
     val text: String? = null,
     val height: Double = 0.0,
     val rotation: Double = 0.0,
+    /** Entity colour override (group 62/420); 0 = use layer colour. */
+    val colorArgb: Long = 0L,
 )
 
 data class LayerInfo(val name: String, val colorArgb: Long, val visible: Boolean)
@@ -215,6 +217,76 @@ object DxfParser {
         .replace(Regex("\\\\[A-Za-z][^;\\\\]*;?"), "")
         .trim()
 
+    /** Text styles (name -> font file) from the TABLES section. */
+    private val styleFonts = mutableMapOf<String, String>()
+
+    /**
+     * Legacy Arabic SHX fonts (XARB/XARAB/SOSA family) store Arabic
+     * as Latin keyboard keys: the font glyphs are Arabic, the stored
+     * bytes are the English keys that were typed. Rendering the raw
+     * string with a normal font shows gibberish (phone report
+     * 2026-12-28). Map keys back through the standard Arabic
+     * keyboard layout; uppercase keys are contextual forms of the
+     * same letter in these fonts. Digits and decimal points between
+     * digits stay as they are.
+     */
+    fun decodeArabicShx(s: String): String {
+        val kb = mapOf(
+            'q' to 'ض', 'w' to 'ص', 'e' to 'ث', 'r' to 'ق', 't' to 'ف',
+            'y' to 'غ', 'u' to 'ع', 'i' to 'ه', 'o' to 'خ', 'p' to 'ح',
+            '[' to 'ج', ']' to 'د', 'a' to 'ش', 's' to 'س', 'd' to 'ي',
+            'f' to 'ب', 'g' to 'ل', 'h' to 'ا', 'j' to 'ت', 'k' to 'ن',
+            'l' to 'م', ';' to 'ك', '\'' to 'ط', 'z' to 'ئ', 'x' to 'ء',
+            'c' to 'ؤ', 'v' to 'ر', 'b' to 'ل', 'n' to 'ى', 'm' to 'ة',
+            ',' to 'و', '.' to 'ز', '/' to 'ظ', '`' to 'ذ',
+        )
+        val out = StringBuilder(s.length)
+        for (i in s.indices) {
+            val ch = s[i]
+            val prevDigit = i > 0 && s[i - 1].isDigit()
+            val nextDigit = i + 1 < s.length && s[i + 1].isDigit()
+            when {
+                ch == 'M' -> out.append('ى')
+                ch == '.' && prevDigit && nextDigit -> out.append('.')
+                ch == ',' && prevDigit && nextDigit -> out.append(',')
+                else -> out.append(kb[ch.lowercaseChar()] ?: ch)
+            }
+        }
+        return out.toString()
+    }
+
+    private fun isArabicShxFont(font: String?): Boolean {
+        val f = font?.lowercase()?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?: return false
+        return f.startsWith("xarb") || f.startsWith("xarab") ||
+            f.startsWith("sosa") || f.startsWith("x-arab")
+    }
+
+    /** Decode DXF text escapes and legacy Arabic SHX key text. */
+    fun decodeText(raw: String, styleName: String?, isMText: Boolean): String {
+        var s = if (isMText) cleanMText(raw) else raw.trim()
+        s = Regex("""\\U\+([0-9A-Fa-f]{4})""").replace(s) {
+            it.groupValues[1].toInt(16).toChar().toString()
+        }
+        s = s.replace("%%d", "°").replace("%%c", "⌀")
+            .replace("%%p", "±").replace("%%%", "%")
+        if (isArabicShxFont(styleFonts[styleName?.trim()])) {
+            s = decodeArabicShx(s)
+        }
+        return s
+    }
+
+    /** Entity colour: true colour (420) wins, then ACI (62). */
+    private fun entityColor(rec: Rec): Long {
+        val trueColor = rec.num(420, -1.0).toLong()
+        if (trueColor >= 0) {
+            return 0xFF000000L or (trueColor and 0xFFFFFFL)
+        }
+        val aci = rec.num(62, 256.0).toInt()
+        // 0 = BYBLOCK, 256 = BYLAYER: no override.
+        return if (aci in 1..255) aciColor(aci) else 0L
+    }
+
     private fun convertEntity(
         rec: Rec,
         vertices: List<Rec>,
@@ -315,9 +387,9 @@ object DxfParser {
                 ).map(::t)
                 push(Entity("solid", layer, pts, closed = true))
             }
-            "TEXT", "MTEXT" -> {
+            "TEXT", "MTEXT", "ATTRIB", "ATTDEF" -> {
                 val raw = rec.getAll(3).joinToString("") + (rec.get(1) ?: "")
-                val text = if (rec.type == "MTEXT") cleanMText(raw) else raw.trim()
+                val text = decodeText(raw, rec.get(7), rec.type == "MTEXT")
                 if (text.isNotEmpty()) {
                     push(
                         Entity(
@@ -330,9 +402,132 @@ object DxfParser {
                     )
                 }
             }
+            "HATCH" -> {
+                // Boundary paths only (pattern fill is not drawn):
+                // hatch boundaries are real drawing lines and were
+                // missing entirely (phone report 2026-12-28).
+                for (path in hatchBoundaries(rec)) {
+                    push(
+                        Entity(
+                            "polyline", layer, path.map(::t),
+                            closed = true,
+                        ),
+                    )
+                }
+            }
             else -> Unit
         }
-        return out
+        val color = entityColor(rec)
+        return if (color == 0L) out else out.map { it.copy(colorArgb = color) }
+    }
+
+    /** HATCH boundary paths: polyline and edge-list forms. */
+    private fun hatchBoundaries(rec: Rec): List<List<Pt>> {
+        val codes = rec.codes
+        val paths = mutableListOf<List<Pt>>()
+        var i = 0
+        fun numAt(idx: Int): Double =
+            codes.getOrNull(idx)?.second?.trim()?.toDoubleOrNull() ?: 0.0
+        while (i < codes.size) {
+            if (codes[i].first != 91) { i++; continue }
+            val pathCount = numAt(i).toInt(); i++
+            repeat(pathCount) {
+                // Path header: 92 flags.
+                var flags = 0
+                while (i < codes.size && codes[i].first != 92) i++
+                if (i < codes.size) { flags = numAt(i).toInt(); i++ }
+                if (flags and 2 != 0) {
+                    // Polyline boundary: 72 has-bulge, 73 closed,
+                    // 93 vertex count, then 10/20 (+42 bulge) groups.
+                    var hasBulge = false
+                    while (i < codes.size && codes[i].first != 93) {
+                        if (codes[i].first == 72) hasBulge = numAt(i) != 0.0
+                        i++
+                    }
+                    val count = if (i < codes.size) numAt(i).toInt() else 0
+                    i++
+                    val pts = mutableListOf<Pt>()
+                    val bulges = mutableListOf<Double>()
+                    var read = 0
+                    while (read < count && i < codes.size) {
+                        if (codes[i].first == 10) {
+                            val x = numAt(i)
+                            var y = 0.0
+                            var bulge = 0.0
+                            i++
+                            while (i < codes.size && codes[i].first != 10 &&
+                                codes[i].first != 97 && codes[i].first != 92
+                            ) {
+                                if (codes[i].first == 20) y = numAt(i)
+                                if (codes[i].first == 42) bulge = numAt(i)
+                                i++
+                            }
+                            pts.add(Pt(x, y))
+                            bulges.add(if (hasBulge) bulge else 0.0)
+                            read++
+                        } else {
+                            i++
+                        }
+                    }
+                    if (pts.size >= 2) {
+                        paths.add(bulgePolyline(pts, bulges, closed = true))
+                    }
+                } else {
+                    // Edge list: 93 edge count; per edge 72 type:
+                    // 1 line, 2 arc, 3 ellipse, 4 spline.
+                    while (i < codes.size && codes[i].first != 93) i++
+                    val edgeCount = if (i < codes.size) numAt(i).toInt() else 0
+                    i++
+                    val pts = mutableListOf<Pt>()
+                    repeat(edgeCount) {
+                        while (i < codes.size && codes[i].first != 72) i++
+                        if (i >= codes.size) return@repeat
+                        val edgeType = numAt(i).toInt(); i++
+                        val vals = mutableMapOf<Int, MutableList<Double>>()
+                        while (i < codes.size && codes[i].first != 72 &&
+                            codes[i].first != 97 && codes[i].first != 92
+                        ) {
+                            vals.getOrPut(codes[i].first) { mutableListOf() }
+                                .add(numAt(i))
+                            i++
+                        }
+                        fun v(code: Int, idx: Int = 0): Double =
+                            vals[code]?.getOrNull(idx) ?: 0.0
+                        when (edgeType) {
+                            1 -> {
+                                pts.add(Pt(v(10), v(20)))
+                                pts.add(Pt(v(11), v(21)))
+                            }
+                            2 -> pts.addAll(
+                                arcPoints(
+                                    Pt(v(10), v(20)), abs(v(40)),
+                                    v(50), v(51),
+                                ),
+                            )
+                            3 -> pts.addAll(
+                                ellipsePoints(
+                                    Pt(v(10), v(20)), Pt(v(11), v(21)),
+                                    v(40, 0).takeIf { it != 0.0 } ?: 1.0,
+                                    v(41), v(42),
+                                ),
+                            )
+                            4 -> {
+                                val xs = vals[10] ?: emptyList()
+                                val ys = vals[20] ?: emptyList()
+                                pts.addAll(xs.zip(ys) { x, y -> Pt(x, y) })
+                            }
+                        }
+                    }
+                    if (pts.size >= 2) paths.add(pts)
+                }
+                // Skip source-boundary object references (97 + 330s).
+                while (i < codes.size && codes[i].first != 92 &&
+                    codes[i].first != 75 && codes[i].first != 76
+                ) i++
+            }
+            break
+        }
+        return paths
     }
 
     private fun compose(outer: Affine, inner: Affine): Affine = Affine(
@@ -356,6 +551,7 @@ object DxfParser {
      * killed the app with an uncaught OutOfMemoryError on open.
      */
     fun parse(reader: java.io.BufferedReader): DxfDrawing {
+        styleFonts.clear()
         var insUnits: Int? = null
         var acadVer: String? = null
         val layers = linkedMapOf<String, LayerInfo>()
@@ -395,7 +591,13 @@ object DxfParser {
                 }
             }
             when (section) {
-                "TABLES" -> if (rec.type == "LAYER") {
+                "TABLES" -> if (rec.type == "STYLE") {
+                    val name = rec.get(2)?.trim().orEmpty()
+                    val font = rec.get(3)?.trim().orEmpty()
+                    if (name.isNotEmpty() && font.isNotEmpty()) {
+                        styleFonts[name] = font
+                    }
+                } else if (rec.type == "LAYER") {
                     val name = rec.get(2)?.trim()?.ifEmpty { "0" } ?: "0"
                     val colorRaw = rec.num(62, 7.0)
                     val flags = rec.num(70).toInt()
@@ -479,6 +681,29 @@ object DxfParser {
                     return
                 }
                 val rec = item.rec
+                if (rec.type == "DIMENSION" || rec.type == "ARC_DIMENSION") {
+                    // Dimension graphics live in an anonymous block
+                    // (group 2) already in drawing coordinates;
+                    // expand it or dimension lines/text never show.
+                    val block = blocks[rec.get(2)?.trim().orEmpty()]
+                    if (block != null && depth < MAX_INSERT_DEPTH) {
+                        val layer = rec.get(8)?.trim()?.ifEmpty { "0" } ?: "0"
+                        expand(
+                            block.items, transform, depth + 1,
+                            layerOverride ?: layer.takeIf { it != "0" },
+                        )
+                    } else {
+                        unsupported[rec.type] =
+                            (unsupported[rec.type] ?: 0) + 1
+                    }
+                    continue
+                }
+                if (rec.type == "ATTDEF" && depth > 0) {
+                    // Attribute definitions inside blocks are
+                    // placeholders; the INSERT's ATTRIB carries the
+                    // real value. Drawing both doubles the text.
+                    continue
+                }
                 if (rec.type == "INSERT") {
                     val name = rec.get(2)?.trim().orEmpty()
                     val block = blocks[name]
