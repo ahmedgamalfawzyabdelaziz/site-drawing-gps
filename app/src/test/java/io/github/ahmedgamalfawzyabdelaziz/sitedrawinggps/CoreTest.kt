@@ -19,6 +19,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bindDecisionCode
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.FollowDecision
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.followDecision
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DownloadProgress
@@ -678,6 +680,72 @@ class CoreTest {
         assertTrue(againstFull is GpsVisibility.OffScreen)
         val againstRobust = gpsVisibility(far, robust, view, 1080.0, 2400.0)
         assertTrue(againstRobust is GpsVisibility.OutsideDrawing)
+    }
+
+    @Test
+    fun farGpsNeverDragsViewEvenOnExplicitLocate() {
+        // v0.2.7 phone report: far from the site, turning GPS on
+        // made the drawing vanish; fit only worked with GPS off.
+        // Every GPS view move is gated: far = blocked, explicit
+        // locate included; near/inside = drag; on screen = stay.
+        val robust = Bounds(400_000.0, 800_000.0, 401_000.0, 800_400.0)
+        val fit = ViewTransform.fit(robust, 1080.0, 2400.0)
+        val far = Pt(200_000.0, 400_000.0)
+        assertTrue(
+            followDecision(far, robust, fit, 1080.0, 2400.0, explicit = false)
+                is FollowDecision.BlockedFar,
+        )
+        assertTrue(
+            followDecision(far, robust, fit, 1080.0, 2400.0, explicit = true)
+                is FollowDecision.BlockedFar,
+        )
+        // Just outside the fence: near enough to centre on.
+        val atFence = Pt(400_500.0, 800_430.0)
+        assertEquals(
+            FollowDecision.Drag,
+            followDecision(atFence, robust, fit, 1080.0, 2400.0, explicit = true),
+        )
+        // Inside and on screen at fit: view stays untouched.
+        val inside = Pt(400_500.0, 800_200.0)
+        assertEquals(
+            FollowDecision.Stay,
+            followDecision(inside, robust, fit, 1080.0, 2400.0, explicit = false),
+        )
+        // Walking: zoomed in, point just off-screen -> follow drags.
+        val zoomed = fit.zoomedAt(540.0, 1200.0, 0.0, 0.0, 8.0)
+        val nearOffScreen = zoomed.screenToDrawing(540.0, -200.0)
+        assertEquals(
+            FollowDecision.Drag,
+            followDecision(
+                nearOffScreen, robust, zoomed, 1080.0, 2400.0,
+                explicit = false,
+            ),
+        )
+        // Inside the bounds rectangle but a huge jump from the
+        // current view (empty corner): auto follow must not fling
+        // the drawing away; explicit locate still may go there.
+        val emptyCorner = Pt(400_010.0, 800_390.0)
+        val deepZoom = ViewTransform.fit(robust, 1080.0, 2400.0)
+            .zoomedAt(540.0, 1200.0, 0.0, 0.0, 40.0)
+        assertTrue(
+            followDecision(
+                emptyCorner, robust, deepZoom, 1080.0, 2400.0,
+                explicit = false,
+            ) is FollowDecision.BlockedFar,
+        )
+        assertEquals(
+            FollowDecision.Drag,
+            followDecision(
+                emptyCorner, robust, deepZoom, 1080.0, 2400.0,
+                explicit = true,
+            ),
+        )
+        // Compass rotation changes nothing: far stays blocked.
+        val rotated = ViewTransform.fit(robust, 1080.0, 2400.0, -80.0)
+        assertTrue(
+            followDecision(far, robust, rotated, 1080.0, 2400.0, explicit = false)
+                is FollowDecision.BlockedFar,
+        )
     }
 
     @Test

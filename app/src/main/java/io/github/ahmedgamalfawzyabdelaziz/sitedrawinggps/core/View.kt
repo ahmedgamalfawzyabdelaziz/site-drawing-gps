@@ -289,6 +289,80 @@ fun gpsVisibility(
     return GpsVisibility.OutsideDrawing(edgeX, edgeY, hypot(dx, dy))
 }
 
+/** Whether a GPS fix may move the view, and why not when it may not. */
+sealed interface FollowDecision {
+    /** Centre the view on the GPS point. */
+    data object Drag : FollowDecision
+
+    /** Point already on screen: leave the view exactly as it is. */
+    data object Stay : FollowDecision
+
+    /**
+     * Point is far from the drawing (or a huge jump from the
+     * current view): the view must stay on the drawing; only the
+     * distance banner and edge arrow may speak. [distanceUnits]
+     * is the distance to the nearest robust-bounds edge (0 when
+     * inside the bounds rectangle but far from the view).
+     */
+    data class BlockedFar(val distanceUnits: Double) : FollowDecision
+}
+
+/**
+ * The single gate for every GPS-driven view move (auto follow and
+ * the locate button alike). A fix NEVER moves the view unless the
+ * point is within or near the robust drawing bounds; an automatic
+ * follow additionally never makes a huge jump from the current
+ * view, so a point inside the (mostly empty) bounds rectangle but
+ * far from what is on screen cannot fling the drawing away.
+ * Explicit locate may jump within/near the bounds because the
+ * user asked to go to their point.
+ *
+ * Phone report 2026-12-28 (v0.2.7): far from the site, turning
+ * GPS on made the drawing vanish and fit only worked with GPS
+ * off — the locate tap centred unconditionally on the far point
+ * and auto follow centred on any in-bounds-rectangle point.
+ */
+fun followDecision(
+    gpsDrawingPt: Pt,
+    robustBounds: Bounds,
+    view: ViewTransform,
+    canvasW: Double,
+    canvasH: Double,
+    explicit: Boolean,
+): FollowDecision {
+    val dx = when {
+        gpsDrawingPt.x < robustBounds.minX -> robustBounds.minX - gpsDrawingPt.x
+        gpsDrawingPt.x > robustBounds.maxX -> gpsDrawingPt.x - robustBounds.maxX
+        else -> 0.0
+    }
+    val dy = when {
+        gpsDrawingPt.y < robustBounds.minY -> robustBounds.minY - gpsDrawingPt.y
+        gpsDrawingPt.y > robustBounds.maxY -> gpsDrawingPt.y - robustBounds.maxY
+        else -> 0.0
+    }
+    val distToBounds = hypot(dx, dy)
+    // "Near" the drawing: just outside its edge (standing at the
+    // fence), scaled to the drawing but capped so a huge sheet
+    // does not make kilometres away count as near.
+    val nearMargin = min(
+        250.0,
+        max(50.0, 0.1 * max(robustBounds.width, robustBounds.height)),
+    )
+    if (distToBounds > nearMargin) return FollowDecision.BlockedFar(distToBounds)
+    if (explicit) return FollowDecision.Drag
+    val s = view.drawingToScreen(gpsDrawingPt)
+    if (s.x in 0.0..canvasW && s.y in 0.0..canvasH) return FollowDecision.Stay
+    // Auto follow follows a walking user: fixes arrive every
+    // second, so the point is never legitimately many viewports
+    // away. A jump beyond ~2 viewport diagonals is a far point
+    // inside the bounds rectangle, not walking.
+    val jumpPx = hypot(s.x - canvasW / 2, s.y - canvasH / 2)
+    if (jumpPx > 2.0 * hypot(canvasW, canvasH)) {
+        return FollowDecision.BlockedFar(distToBounds)
+    }
+    return FollowDecision.Drag
+}
+
 /**
  * True when drawing bounds already look like Egypt Red Belt grid
  * coordinates (EPSG:22992: false easting 615000, false northing

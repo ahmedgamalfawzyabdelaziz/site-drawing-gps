@@ -921,6 +921,42 @@ class AppSmokeTest {
                 }
                 shot(scenario, "ar-gps-outside.png")
                 assertTrue("outside-drawing explanation missing", outsideOk)
+                // v0.2.7 report: far fix must never drag the view
+                // off the drawing. The gate logs its decision and
+                // the drawing keeps rendering (drawn > 0).
+                val logAfterFar = DiagLog.read(context)
+                assertTrue(
+                    "far fix not blocked by follow gate",
+                    logAfterFar.contains("view: follow-blocked-far"),
+                )
+                val lastDrawn = Regex("drawn=(\\d+)")
+                    .findAll(logAfterFar).lastOrNull()
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                assertTrue(
+                    "drawing vanished under far fix (drawn=$lastDrawn)",
+                    lastDrawn > 0,
+                )
+                // Fit with GPS still on far away: centres the
+                // drawing, logs the decision, and the next far
+                // fix must not undo it.
+                device.findObject(By.desc("ملاءمة الشاشة"))?.click()
+                Thread.sleep(800)
+                inject(outside.lat, outside.lon)
+                Thread.sleep(1_200)
+                inject(outsideB.lat, outsideB.lon)
+                Thread.sleep(1_200)
+                val logAfterFit = DiagLog.read(context)
+                assertTrue(
+                    "fit decision not logged",
+                    logAfterFit.contains("view: fit"),
+                )
+                val drawnAfterFit = Regex("drawn=(\\d+)")
+                    .findAll(logAfterFit).lastOrNull()
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                assertTrue(
+                    "fit undone by far fix (drawn=$drawnAfterFit)",
+                    drawnAfterFit > 0,
+                )
             }
         } finally {
             stateFile.delete()

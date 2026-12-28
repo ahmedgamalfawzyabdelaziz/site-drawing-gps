@@ -113,6 +113,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bindDecisionCode
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedBelt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.FollowDecision
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.followDecision
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
@@ -527,6 +529,9 @@ private fun App() {
     // off (v0.2.0 report: "when I turn tracking off it keeps
     // tracking").
     var gpsWanted by remember { mutableStateOf(true) }
+    // Last view-move decision logged, so 1-second fixes far from
+    // the drawing log follow-blocked-far once, not every second.
+    var lastViewDecisionLog by remember { mutableStateOf("") }
 
     var satelliteOn by remember { mutableStateOf(false) }
     val alphaPrefs = remember {
@@ -1069,7 +1074,11 @@ private fun App() {
         // immediately re-centred on the GPS point, so the fit
         // button looked broken and the drawing vanished
         // (phone report 2026-12-28).
-        if (userAction) followGps = false
+        if (userAction) {
+            followGps = false
+            lastViewDecisionLog = "fit"
+            DiagLog.log(context, "view: fit")
+        }
         applyView(
             ViewTransform.fit(
                 d.fitBounds, canvasW.toDouble(), canvasH.toDouble(),
@@ -1861,12 +1870,49 @@ private fun App() {
         }
     }
 
-    fun centerOnGps() {
-        val p = gpsDrawingPt ?: return
-        val v = currentView()
-            .centeredOn(p, canvasW.toDouble(), canvasH.toDouble())
-        viewOx = v.ox
-        viewOy = v.oy
+    /**
+     * The ONLY GPS-driven view move, gated by [followDecision]:
+     * a far point never drags the view off the drawing, not even
+     * on an explicit locate tap — turning GPS on far from the
+     * site used to centre on the far point and the drawing
+     * vanished (v0.2.7 phone report). Returns true when centred.
+     */
+    fun centerOnGps(explicit: Boolean): Boolean {
+        val p = gpsDrawingPt ?: return false
+        val d = drawing ?: return false
+        return when (val decision = followDecision(
+            p, d.fitBounds, currentView(),
+            canvasW.toDouble(), canvasH.toDouble(), explicit,
+        )) {
+            is FollowDecision.Drag -> {
+                val v = currentView()
+                    .centeredOn(p, canvasW.toDouble(), canvasH.toDouble())
+                viewOx = v.ox
+                viewOy = v.oy
+                if (lastViewDecisionLog != "follow-drag") {
+                    lastViewDecisionLog = "follow-drag"
+                    DiagLog.log(context, "view: follow-drag explicit=$explicit")
+                }
+                true
+            }
+            is FollowDecision.BlockedFar -> {
+                if (lastViewDecisionLog != "follow-blocked-far") {
+                    lastViewDecisionLog = "follow-blocked-far"
+                    DiagLog.log(
+                        context,
+                        "view: follow-blocked-far explicit=$explicit",
+                    )
+                }
+                if (explicit) {
+                    toast(
+                        "موقعك بعيد عن اللوحة، فالعرض فضل عليها؛ " +
+                            "السهم والمسافة فوق بيورّوك الاتجاه",
+                    )
+                }
+                false
+            }
+            FollowDecision.Stay -> false
+        }
     }
 
     // Follow must never fight the user's fingers: recentring on
@@ -1874,23 +1920,13 @@ private fun App() {
     // Centre once when the dot is off-screen; while following, only
     // recentre when the dot is about to leave the viewport. Any
     // manual pan/zoom turns follow off (see gesture handler).
+    // The followDecision gate additionally blocks every far
+    // point: judged against the robust fit bounds, NOT the full
+    // bounds (far outliers inflate those), and auto follow never
+    // makes a huge jump to an in-rectangle but distant point.
     LaunchedEffect(gpsDrawingPt, followGps, tracking, drawing) {
-        val p = gpsDrawingPt
-        val d = drawing
-        if (p != null && d != null && followGps && tracking) {
-            val vis = gpsVisibility(
-                p, d.fitBounds, currentView(),
-                canvasW.toDouble(), canvasH.toDouble(),
-            )
-            // Never auto-centre on a point outside the drawing:
-            // that throws the drawing off-screen entirely.
-            // Judged against the robust fit bounds, NOT the full
-            // bounds: far outliers inflate the full bounds so a
-            // user kilometres away still counted as "inside",
-            // follow centred on their GPS point, the drawing
-            // vanished (drawn=0 renders) and fit was undone on
-            // the next fix (phone report 2026-12-28).
-            if (vis is GpsVisibility.OffScreen) centerOnGps()
+        if (gpsDrawingPt != null && drawing != null && followGps && tracking) {
+            centerOnGps(explicit = false)
         }
     }
 
@@ -1976,9 +2012,10 @@ private fun App() {
                         }
                         "📍 موقعك بره حدود اللوحة بحوالي " +
                             "$distText — السهم على طرف " +
-                            "الشاشة بيوريك الاتجاه، ودوس «حدّد مكاني» " +
-                            "للتوسيط عليه. لو انت واقف جوه الموقع فعلًا " +
-                            "يبقى الربط/المعايرة محتاج مراجعة."
+                            "الشاشة بيوريك الاتجاه، والعرض هيفضل " +
+                            "على اللوحة لحد ما تقرب منها. لو انت " +
+                            "واقف جوه الموقع فعلًا يبقى " +
+                            "الربط/المعايرة محتاج مراجعة."
                     }
                     is GpsVisibility.OffScreen ->
                         "📍 موقعك على اللوحة بس بره الشاشة دلوقتي — " +
@@ -2547,12 +2584,12 @@ private fun App() {
                         }
                         tracking -> {
                             followGps = true
-                            centerOnGps()
+                            centerOnGps(explicit = true)
                         }
                         else -> {
                             followGps = true
                             when {
-                                gpsDrawingPt != null -> centerOnGps()
+                                gpsDrawingPt != null -> centerOnGps(explicit = true)
                                 calibration == null && drawing != null ->
                                     toast("اللوحة مش مربوطة بالموقع لسه؛ دوس «اربط اللوحة بموقعك» في التنبيه فوق")
                                 location != null && drawing == null ->
