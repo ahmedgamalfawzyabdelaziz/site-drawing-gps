@@ -1529,9 +1529,20 @@ class AppSmokeTest {
                 // semantics: tap the button node by description,
                 // retrying with a coordinate tap at its centre
                 // (node clicks intermittently miss on this gate).
+                // The google_atd emulator image ships no Settings
+                // app at all, so no unknown-sources activity
+                // resolves there: then the honest outcome is the
+                // manual-route message, asserted instead. On a
+                // real device the settings screen exists.
+                val settingsResolves = context.packageManager
+                    .resolveActivity(unknown, 0) != null
                 var leftApp = false
+                var manualRouteShown = false
                 val deadline = System.currentTimeMillis() + 30_000
-                while (System.currentTimeMillis() < deadline && !leftApp) {
+                while (
+                    System.currentTimeMillis() < deadline &&
+                    !leftApp && !manualRouteShown
+                ) {
                     val btn = device.findObject(By.desc("اسمح بالتثبيت"))
                         ?: device.findObject(By.text("اسمح بالتثبيت"))
                     if (btn != null) {
@@ -1540,33 +1551,48 @@ class AppSmokeTest {
                     }
                     val waitUntil = System.currentTimeMillis() + 4_000
                     while (
-                        System.currentTimeMillis() < waitUntil && !leftApp
+                        System.currentTimeMillis() < waitUntil &&
+                        !leftApp && !manualRouteShown
                     ) {
                         leftApp = device.currentPackageName != pkg
-                        if (!leftApp) Thread.sleep(400)
+                        manualRouteShown = device.findObject(
+                            By.textContains("تعذر فتح شاشة السماح"),
+                        ) != null
+                        if (!leftApp && !manualRouteShown) {
+                            Thread.sleep(400)
+                        }
                     }
                 }
                 val gateLog = File(context.filesDir, "diagnostics.txt")
                     .takeIf { it.exists() }?.readText() ?: ""
-                assertTrue(
-                    "allow button did not open system settings " +
-                        "(foreground=${device.currentPackageName}, " +
-                        "log=" + gateLog.lineSequence()
-                            .filter { it.contains("permission-settings") }
-                            .joinToString(" | ") +
-                        ")",
-                    leftApp,
-                )
-                device.pressBack()
-                assertTrue(
-                    "still-denied state not shown after return",
-                    device.wait(
-                        Until.hasObject(
-                            By.textContains("لسه السماح مش مفعّل"),
+                if (settingsResolves) {
+                    assertTrue(
+                        "allow button did not open system settings " +
+                            "(foreground=${device.currentPackageName})",
+                        leftApp,
+                    )
+                    device.pressBack()
+                    assertTrue(
+                        "still-denied state not shown after return",
+                        device.wait(
+                            Until.hasObject(
+                                By.textContains("لسه السماح مش مفعّل"),
+                            ),
+                            10_000,
                         ),
-                        10_000,
-                    ),
-                )
+                    )
+                } else {
+                    assertTrue(
+                        "no settings activity on this image and no " +
+                            "manual-route message shown; log=" +
+                            gateLog.lineSequence()
+                                .filter {
+                                    it.contains("permission-settings")
+                                }
+                                .take(3).joinToString(" | "),
+                        manualRouteShown,
+                    )
+                }
                 shot(scenario, "ar-install-permission-denied.png")
                 // Grant, then foreground return must continue to
                 // the system installer with the pending APK.
