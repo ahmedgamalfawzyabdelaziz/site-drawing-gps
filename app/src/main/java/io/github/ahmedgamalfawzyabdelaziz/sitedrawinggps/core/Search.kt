@@ -1,0 +1,118 @@
+package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core
+
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Drawing text search + stakeout guidance (v0.4.0).
+ *
+ * Search matches decoded drawing text (plot numbers, Arabic
+ * labels after legacy-SHX decoding) and layer names, with
+ * Arabic normalisation so «قطعة ١٢» finds "12" and ة/ه, ي/ى
+ * spelling differences do not hide a result. Stakeout is plain
+ * straight-line guidance from the live GPS point to a chosen
+ * target — distance/bearing/deviation — never a survey claim:
+ * phone GPS accuracy bounds everything it says.
+ */
+
+/** Normalise text for search: digits, Arabic letter variants. */
+fun normalizeSearchText(raw: String): String {
+    val sb = StringBuilder()
+    for (ch in raw) {
+        when {
+            ch in '٠'..'٩' -> sb.append('0' + (ch - '٠'))
+            ch in '۰'..'۹' -> sb.append('0' + (ch - '۰'))
+            ch == 'ة' -> sb.append('ه')
+            ch == 'ى' -> sb.append('ي')
+            ch == 'إ' || ch == 'أ' || ch == 'آ' -> sb.append('ا')
+            ch == 'ؤ' -> sb.append('و')
+            ch == 'ئ' -> sb.append('ي')
+            ch == 'ـ' -> Unit // tatweel
+            ch in 'ً'..'ٟ' -> Unit // harakat/diacritics
+            ch.isWhitespace() -> sb.append(' ')
+            else -> sb.append(ch.lowercaseChar())
+        }
+    }
+    return sb.toString().replace(Regex(" +"), " ").trim()
+}
+
+/**
+ * Indices of entities matching [query], best first: exact text,
+ * then prefix, then substring; layer-name matches last. Text
+ * entities only for text match (a plot number lives in TEXT),
+ * any entity for layer match. Capped at [limit].
+ */
+fun searchEntities(
+    entities: List<Entity>,
+    query: String,
+    limit: Int = 50,
+): List<Int> {
+    val q = normalizeSearchText(query)
+    if (q.isEmpty()) return emptyList()
+    val scored = ArrayList<Pair<Int, Int>>()
+    entities.forEachIndexed { i, e ->
+        var score = -1
+        val text = e.text
+        if (text != null) {
+            val t = normalizeSearchText(text)
+            score = when {
+                t == q -> 0
+                t.startsWith(q) -> 1
+                t.contains(q) -> 2
+                else -> -1
+            }
+        }
+        if (score < 0 && normalizeSearchText(e.layer).contains(q)) {
+            score = 3
+        }
+        if (score >= 0) scored.add(score to i)
+    }
+    scored.sortWith(compareBy({ it.first }, { it.second }))
+    return scored.take(limit).map { it.second }
+}
+
+/** Live stakeout readout from GPS point to target. */
+data class StakeoutGuidance(
+    /** Straight-line distance in drawing units. */
+    val distanceUnits: Double,
+    /** Bearing GPS -> target, degrees clockwise from north. */
+    val bearingDeg: Double,
+    /** Target relative to current heading: -180..180,
+     *  negative = target is to the left, positive = right.
+     *  Null when no heading is known. */
+    val relativeDeg: Double?,
+    /** Signed sideways offset in drawing units relative to the
+     *  heading direction (positive = target right of heading). */
+    val deviationUnits: Double?,
+    val arrived: Boolean,
+    val near: Boolean,
+)
+
+fun stakeoutGuidance(
+    gps: Pt,
+    target: Pt,
+    headingDeg: Double?,
+    metresPerUnit: Double,
+): StakeoutGuidance {
+    val dx = target.x - gps.x
+    val dy = target.y - gps.y
+    val dist = hypot(dx, dy)
+    val bearing = normalizeDeg(Math.toDegrees(atan2(dx, dy)))
+    var relative: Double? = null
+    var deviation: Double? = null
+    if (headingDeg != null) {
+        relative = normalizeRotDeg(bearing - headingDeg)
+        // Sideways component of GPS->target across heading axis.
+        val rad = Math.toRadians(headingDeg)
+        deviation = dx * kotlin.math.cos(rad) - dy * kotlin.math.sin(rad)
+    }
+    val distM = dist * metresPerUnit
+    return StakeoutGuidance(
+        distanceUnits = dist,
+        bearingDeg = bearing,
+        relativeDeg = relative,
+        deviationUnits = deviation,
+        arrived = distM <= 2.0,
+        near = distM <= 15.0,
+    )
+}

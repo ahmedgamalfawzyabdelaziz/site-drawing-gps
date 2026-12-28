@@ -7,6 +7,7 @@
     <!-- Only for the optional satellite layer, off by default.
          Drawings are opened from device storage and never uploaded. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- In-app updater: install the verified update APK through
          the system installer. Android still requires the user to
          allow installs from this app once (unknown sources);

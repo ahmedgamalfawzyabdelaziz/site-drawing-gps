@@ -110,6 +110,7 @@ fun renderVector(
     marginFrac: Double = 0.3,
     coverRotation: Boolean = false,
     hiddenEntities: Set<Int> = emptySet(),
+    strokeScale: Double = 1.0,
 ): RenderedVector? {
     // Cooperative cancellation: coroutine cancellation alone cannot
     // stop this CPU loop, so a superseded render (e.g. rapid layer
@@ -263,7 +264,7 @@ fun renderVector(
     }
     val stroke = Paint().apply {
         style = Paint.Style.STROKE
-        strokeWidth = (1.4 / s).toFloat()
+        strokeWidth = (1.4 * strokeScale / s).toFloat()
         isAntiAlias = true
     }
     for ((color, path) in strokePaths) {

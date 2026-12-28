@@ -39,6 +39,9 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltCorners
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeSearchText
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.searchEntities
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
@@ -1240,5 +1243,44 @@ class CoreTest {
         assertEquals(0, cands[0].entityIndex)
         assertTrue(cands[0].heightUnits in 1.0..60.0)
         assertEquals(400, extrusionCandidates(many).size)
+    }
+
+    @Test
+    fun searchPlotNumberArabicAndLayer() {
+        val entities = listOf(
+            Entity("text", "PLOTS", listOf(Pt(0.0, 0.0)), text = "12"),
+            Entity("text", "PLOTS", listOf(Pt(10.0, 0.0)), text = "123"),
+            Entity("text", "NOTES", listOf(Pt(20.0, 0.0)), text = "قطعة تجارية"),
+            Entity("line", "ROADS", listOf(Pt(0.0, 0.0), Pt(5.0, 5.0))),
+        )
+        // Exact plot number first, Arabic-Indic digits normalised.
+        assertEquals(listOf(0, 1), searchEntities(entities, "١٢"))
+        // ة/ه spelling difference does not hide the result.
+        assertEquals(listOf(2), searchEntities(entities, "قطعه تجاريه"))
+        // Layer-name match.
+        assertEquals(listOf(3), searchEntities(entities, "roads"))
+        assertEquals(emptyList<Int>(), searchEntities(entities, "999"))
+        assertEquals("قطعه 12", normalizeSearchText("قطعة ١٢"))
+    }
+
+    @Test
+    fun stakeoutGuidanceMath() {
+        // Target 30 east, 40 north: 50 units, bearing atan2(30,40).
+        val g = stakeoutGuidance(Pt(0.0, 0.0), Pt(30.0, 40.0), 0.0, 1.0)
+        assertEquals(50.0, g.distanceUnits, 0.001)
+        assertEquals(36.87, g.bearingDeg, 0.01)
+        assertEquals(36.87, g.relativeDeg!!, 0.01)
+        assertEquals(30.0, g.deviationUnits!!, 0.001) // right of north
+        assertTrue(!g.arrived && !g.near)
+        // Facing east, target due north = left, deviation -dist.
+        val g2 = stakeoutGuidance(Pt(0.0, 0.0), Pt(0.0, 10.0), 90.0, 1.0)
+        assertEquals(-90.0, g2.relativeDeg!!, 0.01)
+        assertEquals(-10.0, g2.deviationUnits!!, 0.001)
+        assertTrue(g2.near && !g2.arrived)
+        // Arrival within 2m; no heading = no relative/deviation.
+        val g3 = stakeoutGuidance(Pt(0.0, 0.0), Pt(1.0, 1.0), null, 1.0)
+        assertTrue(g3.arrived)
+        assertEquals(null, g3.relativeDeg)
+        assertEquals(null, g3.deviationUnits)
     }
 }

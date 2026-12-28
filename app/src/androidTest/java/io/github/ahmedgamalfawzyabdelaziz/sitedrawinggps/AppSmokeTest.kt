@@ -2174,4 +2174,80 @@ class AppSmokeTest {
             Thread.sleep(800)
         }
     }
+
+    @Test
+    fun searchStakeoutAndSunMode() {
+        // v0.4.0: search plot number on sample, card opens,
+        // «وديني ليها» sets stakeout pill; sun mode toggles.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            val rail = device.wait(
+                Until.findObject(By.desc("بحث في اللوحة")), 5_000,
+            )
+            assertTrue("search rail missing", rail != null)
+            device.click(
+                rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
+            )
+            Thread.sleep(900)
+            val field = device.wait(
+                Until.findObject(By.desc("خانة البحث في اللوحة")), 5_000,
+            )
+            assertTrue("search field missing", field != null)
+            field.click()
+            Thread.sleep(500)
+            field.text = "12"
+            Thread.sleep(900)
+            // Result row "12 — طبقة ..." (exact plot first).
+            val result = device.wait(
+                Until.findObject(By.textContains("12 — طبقة")), 5_000,
+            )
+            assertTrue("search result missing", result != null)
+            result.click()
+            Thread.sleep(1_000)
+            assertTrue(
+                "pick card missing after search",
+                device.wait(
+                    Until.hasObject(By.textContains("العنصر المحدد")),
+                    5_000,
+                ),
+            )
+            val go = device.wait(
+                Until.findObject(By.text("وديني ليها")), 5_000,
+            )
+            assertTrue("stakeout chip missing", go != null)
+            go.click()
+            Thread.sleep(900)
+            assertTrue(
+                "stakeout pill missing",
+                device.wait(
+                    Until.hasObject(By.textContains("الهدف")), 5_000,
+                ) || device.findObject(By.text("إلغاء الهدف")) != null,
+            )
+            shot(scenario, "stakeout.png")
+            device.findObject(By.text("إلغاء الهدف"))?.click()
+            Thread.sleep(600)
+            // Sun mode on/off.
+            val sun = device.wait(
+                Until.findObject(By.desc("وضع الشمس")), 5_000,
+            )
+            assertTrue("sun rail missing", sun != null)
+            device.click(
+                sun.visibleBounds.centerX(), sun.visibleBounds.centerY(),
+            )
+            Thread.sleep(1_200)
+            assertTrue(
+                "sun on state missing",
+                device.wait(
+                    Until.hasObject(By.desc("وضع الشمس ✓")), 5_000,
+                ),
+            )
+            shot(scenario, "sun-mode.png")
+            device.findObject(By.desc("وضع الشمس ✓"))?.click()
+            Thread.sleep(800)
+        }
+    }
 }

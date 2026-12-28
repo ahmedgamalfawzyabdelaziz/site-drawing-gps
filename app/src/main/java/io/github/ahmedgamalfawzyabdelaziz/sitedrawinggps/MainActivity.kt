@@ -143,6 +143,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeRotDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.searchEntities
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import java.io.File
 import java.util.Locale
 import java.net.HttpURLConnection
@@ -393,6 +395,23 @@ private fun RailIcon(kind: String, color: Color, modifier: Modifier) {
                 line(0.18f, 0.38f, 0.36f, 0.14f); line(0.68f, 0.38f, 0.86f, 0.14f)
                 line(0.68f, 0.88f, 0.86f, 0.64f)
             }
+            "search" -> {
+                drawCircle(color, w * 0.30f, Offset(w * 0.42f, h * 0.42f),
+                    style = Stroke(sw))
+                line(0.64f, 0.64f, 0.92f, 0.92f)
+            }
+            "sun" -> {
+                drawCircle(color, w * 0.24f, center, style = Stroke(sw))
+                for (a in 0 until 8) {
+                    val rad = Math.toRadians(a * 45.0)
+                    val c = kotlin.math.cos(rad).toFloat()
+                    val sn = kotlin.math.sin(rad).toFloat()
+                    line(
+                        0.5f + 0.34f * c, 0.5f + 0.34f * sn,
+                        0.5f + 0.46f * c, 0.5f + 0.46f * sn,
+                    )
+                }
+            }
             "fit" -> {
                 line(0.08f, 0.32f, 0.08f, 0.08f); line(0.08f, 0.08f, 0.32f, 0.08f)
                 line(0.68f, 0.08f, 0.92f, 0.08f); line(0.92f, 0.08f, 0.92f, 0.32f)
@@ -514,6 +533,12 @@ private fun App() {
     // and per-drawing hidden-element indices persisted in the
     // drawing state file. Hiding never touches the user's file.
     var pickedIndex by remember { mutableStateOf<Int?>(null) }
+    // Search + stakeout (v0.4.0): find plot/text, guide to it.
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var stakeTarget by remember { mutableStateOf<Pt?>(null) }
+    var stakeLabel by remember { mutableStateOf("") }
+    var stakeAlerted by remember { mutableStateOf(false) }
     val hiddenEntities = remember { mutableStateListOf<Int>() }
     val extracted = remember { mutableStateListOf<ExtractedPoint>() }
     val checkpoints = remember { mutableStateListOf<Checkpoint>() }
@@ -551,6 +576,10 @@ private fun App() {
     // navigation; closed footprints extruded with assumed height.
     var tilt3d by remember { mutableStateOf(false) }
     var extrude3d by remember { mutableStateOf(true) }
+    // Sun mode: high-contrast daylight view, persisted.
+    var sunMode by remember {
+        mutableStateOf(viewPrefs.getBoolean("sunMode", false))
+    }
     var headingDeg by remember { mutableStateOf<Double?>(null) }
     var canvasW by remember { mutableStateOf(1f) }
     var canvasH by remember { mutableStateOf(1f) }
@@ -1811,7 +1840,8 @@ private fun App() {
     // compass was turned off (phone report 2026-12-28).
     val layerKey = layerVisible.entries.fold(17) { acc, e ->
         acc * 31 + e.key.hashCode() + if (e.value) 1 else 0
-    } * 31 + hiddenEntities.fold(7) { acc, i -> acc * 31 + i }
+    } * 31 + hiddenEntities.fold(7) { acc, i -> acc * 31 + i } +
+        if (sunMode) 1000003 else 0
     val effectiveAlpha = if (satelliteOn) drawingAlpha else 1f
     LaunchedEffect(drawing, layerKey, effectiveAlpha) {
         val d = drawing
@@ -1906,6 +1936,7 @@ private fun App() {
                         marginFrac = if (headingUp || snapRot != 0.0) 0.55 else 0.3,
                         coverRotation = headingUp || snapRot != 0.0,
                         hiddenEntities = hiddenEntities.toSet(),
+                        strokeScale = if (sunMode) 1.9 else 1.0,
                     )
                 }
                 if (result != null && gen == renderGen[0]) {
@@ -1990,6 +2021,44 @@ private fun App() {
     LaunchedEffect(gpsDrawingPt, followGps, tracking, drawing) {
         if (gpsDrawingPt != null && drawing != null && followGps && tracking) {
             centerOnGps(explicit = false)
+        }
+    }
+
+    // Stakeout proximity alert: vibrate + beep once on arrival
+    // (<=2m), re-arm after moving away (>5m). GPS accuracy
+    // bounds this — the toast says so, never a survey claim.
+    LaunchedEffect(gpsDrawingPt, stakeTarget) {
+        val gp = gpsDrawingPt
+        val target = stakeTarget
+        if (gp == null || target == null || calibration == null) {
+            return@LaunchedEffect
+        }
+        val g = stakeoutGuidance(
+            gp, target, headingDeg, calibration!!.scale(),
+        )
+        val distM = g.distanceUnits * calibration!!.scale()
+        if (g.arrived && !stakeAlerted) {
+            stakeAlerted = true
+            DiagLog.log(context, "stakeout: arrived")
+            try {
+                val vib = context.getSystemService(
+                    android.os.Vibrator::class.java,
+                )
+                vib?.vibrate(
+                    android.os.VibrationEffect.createWaveform(
+                        longArrayOf(0, 250, 120, 250), -1,
+                    ),
+                )
+                android.media.ToneGenerator(
+                    android.media.AudioManager.STREAM_NOTIFICATION, 90,
+                ).startTone(
+                    android.media.ToneGenerator.TONE_PROP_BEEP, 400,
+                )
+            } catch (_: Throwable) {
+            }
+            toast("وصلت لهدف التوجيه تقريبًا (في حدود دقة GPS)؛ أكّد بنقطة معروفة قبل التوقيع")
+        } else if (distM > 5.0 && stakeAlerted) {
+            stakeAlerted = false
         }
     }
 
@@ -2349,7 +2418,7 @@ private fun App() {
         // Viewer: drawing dominates; rail + panels float over it.
         Box(
             modifier = Modifier.fillMaxWidth().weight(1f)
-                .background(Navy)
+                .background(if (sunMode) Color(0xFFF4F7FA) else Navy)
                 // Drawing/satellite/grid must never paint over the
                 // header or warning banner above this box: Compose
                 // drawing is not clipped to layout bounds by
@@ -2523,7 +2592,7 @@ private fun App() {
                 canvasW = size.width
                 canvasH = size.height
                 // Subtle blueprint grid behind the CAD lines.
-                val grid = Color(0xFF12314A)
+                val grid = if (sunMode) Color(0xFFD5DEE8) else Color(0xFF12314A)
                 var gx = 0f
                 while (gx <= size.width) {
                     drawLine(grid, Offset(gx, 0f), Offset(gx, size.height), 1f)
@@ -2613,14 +2682,53 @@ private fun App() {
                 // main thread (a very large number of entities per frame caused an ANR).
                 rendered?.takeIf { it.fingerprint == d.fingerprint }?.let { r ->
                     drawIntoCanvas { canvas ->
+                        // Sun mode inverts the pale-on-navy raster
+                        // to dark-on-white (satellite untouched)
+                        // on top of the thicker re-raster.
+                        val paint = if (sunMode) {
+                            Paint().apply {
+                                colorFilter = android.graphics.ColorMatrixColorFilter(
+                                    floatArrayOf(
+                                        -1.2f, 0f, 0f, 0f, 300f,
+                                        0f, -1.2f, 0f, 0f, 300f,
+                                        0f, 0f, -1.2f, 0f, 300f,
+                                        0f, 0f, 0f, 1f, 0f,
+                                    ),
+                                )
+                            }
+                        } else {
+                            null
+                        }
                         canvas.nativeCanvas.drawBitmap(
                             r.bitmap,
                             r.matrix(viewScale, viewOx, viewOy, viewRot),
-                            null,
+                            paint,
                         )
                     }
                 }
 
+                // Stakeout guidance line GPS -> target + target
+                // marker, inside the plane so tilt/rotation keep
+                // it glued to the drawing.
+                val stake = stakeTarget
+                if (stake != null) {
+                    val tp = sp(stake.x, stake.y)
+                    val gp = gpsDrawingPt
+                    if (gp != null && calibration != null) {
+                        val gq = sp(gp.x, gp.y)
+                        drawLine(
+                            Amber, gq, tp, strokeWidth = 5f,
+                            pathEffect = androidx.compose.ui.graphics.PathEffect
+                                .dashPathEffect(floatArrayOf(26f, 18f)),
+                        )
+                    }
+                    drawCircle(Color(0xFFFF453A), 26f, tp, style = Stroke(5f))
+                    drawCircle(Color(0xFFFF453A), 7f, tp)
+                    drawLine(Color(0xFFFF453A), Offset(tp.x - 38f, tp.y), Offset(tp.x - 30f, tp.y), 5f)
+                    drawLine(Color(0xFFFF453A), Offset(tp.x + 30f, tp.y), Offset(tp.x + 38f, tp.y), 5f)
+                    drawLine(Color(0xFFFF453A), Offset(tp.x, tp.y - 38f), Offset(tp.x, tp.y - 30f), 5f)
+                    drawLine(Color(0xFFFF453A), Offset(tp.x, tp.y + 30f), Offset(tp.x, tp.y + 38f), 5f)
+                }
                 // Picked element highlight (above drawing/satellite).
                 val picked = pickedIndex?.let { idx ->
                     d.vector?.entities?.getOrNull(idx)
@@ -3057,6 +3165,32 @@ private fun App() {
                         },
                     )
                 }
+                RailItem(
+                    "search", "بحث", "بحث في اللوحة",
+                    selected = showSearch,
+                ) {
+                    showSearch = !showSearch
+                    if (showSearch) {
+                        showLayers = false
+                        showTools = false
+                    }
+                }
+                RailItem(
+                    "sun", "شمس",
+                    if (sunMode) "وضع الشمس ✓" else "وضع الشمس",
+                    selected = sunMode,
+                ) {
+                    sunMode = !sunMode
+                    viewPrefs.edit().putBoolean("sunMode", sunMode).apply()
+                    DiagLog.log(context, "sun: on=$sunMode")
+                    toast(
+                        if (sunMode) {
+                            "وضع الشمس: خلفية فاتحة وخطوط أتقل وأوضح في الشمس"
+                        } else {
+                            "اتقفل وضع الشمس"
+                        },
+                    )
+                }
                 RailItem("fit", "ملاءمة", "ملاءمة الشاشة", selected = false) {
                     drawing?.let { fitView(it, userAction = true) }
                 }
@@ -3116,6 +3250,160 @@ private fun App() {
                     ) {
                         extrude3d = !extrude3d
                         DiagLog.log(context, "3d: extrude=$extrude3d")
+                    }
+                }
+            }
+            // Search panel: plot number / text / layer.
+            if (showSearch) {
+                val vec = drawing?.vector
+                val results = if (vec == null) {
+                    emptyList()
+                } else {
+                    searchEntities(vec.entities, searchQuery)
+                }
+                Column(
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .padding(start = 10.dp, end = 86.dp, top = 64.dp)
+                        .fillMaxWidth()
+                        .background(NavyPanelSolid, RoundedCornerShape(16.dp))
+                        .border(1.dp, Cyan, RoundedCornerShape(16.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "بحث في اللوحة برقم قطعة أو نص أو طبقة",
+                        fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                    )
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("رقم القطعة أو النص") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics {
+                                contentDescription = "خانة البحث في اللوحة"
+                            },
+                    )
+                    when {
+                        vec == null -> Text(
+                            "افتح لوحة DWG/DXF الأول عشان تبحث فيها",
+                            fontSize = 13.sp, color = Amber,
+                        )
+                        searchQuery.isBlank() -> Text(
+                            "اكتب رقم القطعة زي ما هو مكتوب في اللوحة",
+                            fontSize = 13.sp, color = Muted,
+                        )
+                        results.isEmpty() -> Text(
+                            "مفيش نتيجة مطابقة؛ جرّب الرقم بس أو جزء من النص",
+                            fontSize = 13.sp, color = Amber,
+                        )
+                        else -> Column(
+                            modifier = Modifier.heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            results.forEach { idx ->
+                                val e = vec.entities[idx]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .background(
+                                            NavyPanel,
+                                            RoundedCornerShape(10.dp),
+                                        )
+                                        .clickable {
+                                            pickedIndex = idx
+                                            showSearch = false
+                                            val cx = e.points
+                                                .map { it.x }.average()
+                                            val cy = e.points
+                                                .map { it.y }.average()
+                                            val v = currentView().centeredOn(
+                                                Pt(cx, cy),
+                                                canvasW.toDouble(),
+                                                canvasH.toDouble(),
+                                            )
+                                            viewOx = v.ox
+                                            viewOy = v.oy
+                                            followGps = false
+                                            DiagLog.log(
+                                                context, "search: hit",
+                                            )
+                                        }
+                                        .padding(
+                                            horizontal = 12.dp,
+                                            vertical = 10.dp,
+                                        ),
+                                ) {
+                                    Text(
+                                        (e.text?.takeIf { it.isNotBlank() }
+                                            ?: entityTypeArabic(e)) +
+                                            " — طبقة ${e.layer}",
+                                        fontSize = 14.sp, color = Pale,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("إغلاق البحث") { showSearch = false }
+                    }
+                }
+            }
+            // Stakeout guidance pill: distance/bearing/deviation.
+            val stakeNow = stakeTarget
+            if (stakeNow != null) {
+                val gp = gpsDrawingPt
+                val guideText = when {
+                    gp == null || calibration == null ->
+                        "🎯 الهدف: $stakeLabel — شغّل «مكاني» عشان التوجيه يبدأ"
+                    else -> {
+                        val g = stakeoutGuidance(
+                            gp, stakeNow, headingDeg,
+                            calibration!!.scale(),
+                        )
+                        val distM = g.distanceUnits * calibration!!.scale()
+                        val distText = if (distM >= 1000) {
+                            "%.2f كم".format(distM / 1000)
+                        } else {
+                            "%.1f م".format(distM)
+                        }
+                        val rel = g.relativeDeg
+                        val dev = g.deviationUnits
+                        val devText = if (rel == null || dev == null) {
+                            "شغّل البوصلة لمعرفة يمين/شمال"
+                        } else {
+                            val side = when {
+                                kotlin.math.abs(rel) <= 10 -> "قدامك على طول"
+                                rel > 0 -> "يمينك %.0f°".format(rel)
+                                else -> "شمالك %.0f°".format(-rel)
+                            }
+                            val devM = kotlin.math.abs(dev) *
+                                calibration!!.scale()
+                            "$side • انحراف %.1f م".format(devM)
+                        }
+                        "🎯 $stakeLabel: باقي $distText • اتجاه " +
+                            "%.0f° • $devText".format(g.bearingDeg)
+                    }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(start = 10.dp, end = 86.dp, bottom = 108.dp)
+                        .background(NavyPanelSolid, RoundedCornerShape(14.dp))
+                        .border(1.dp, Amber, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        guideText, modifier = Modifier.weight(1f),
+                        fontSize = 13.sp, color = Pale, maxLines = 3,
+                    )
+                    Chip("إلغاء الهدف") {
+                        stakeTarget = null
+                        stakeAlerted = false
+                        DiagLog.log(context, "stakeout: cancelled")
                     }
                 }
             }
@@ -3241,6 +3529,22 @@ private fun App() {
                                 toast("رجعت كل العناصر المحذوفة من العرض")
                                 DiagLog.log(context, "pick: restore-all")
                             }
+                        }
+                        Chip("وديني ليها") {
+                            val cx = pickedEntity.points.map { it.x }.average()
+                            val cy = pickedEntity.points.map { it.y }.average()
+                            stakeTarget = Pt(cx, cy)
+                            stakeLabel = pickedEntity.text
+                                ?.takeIf { it.isNotBlank() }
+                                ?: entityTypeArabic(pickedEntity)
+                            stakeAlerted = false
+                            pickedIndex = null
+                            DiagLog.log(context, "stakeout: target set")
+                            toast(
+                                "هدف التوجيه اتحدد: امشِ على الخط الأصفر، " +
+                                    "والمسافة والاتجاه تحت. دقة GPS 3–10م، " +
+                                    "مش توقيع مساحي",
+                            )
                         }
                         Chip("إغلاق") { pickedIndex = null }
                     }
