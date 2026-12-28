@@ -1661,9 +1661,17 @@ class AppSmokeTest {
                 )
                 Thread.sleep(700)
             }
-            // Satellite on/off.
+            // Satellite on/off (description gains a check mark).
             tapDesc("قمر صناعي")
-            tapDesc("قمر صناعي ✓")
+            val satOn = device.wait(
+                Until.findObject(By.desc("قمر صناعي ✓")), 5_000,
+            )
+            assertTrue("satellite did not toggle on", satOn != null)
+            device.click(
+                satOn.visibleBounds.centerX(),
+                satOn.visibleBounds.centerY(),
+            )
+            Thread.sleep(700)
             // Measure on/off.
             tapDesc("قياس")
             tapDesc("قياس")
