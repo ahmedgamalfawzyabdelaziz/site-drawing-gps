@@ -1861,7 +1861,6 @@ private fun App() {
                 val result = kotlinx.coroutines.withContext(renderDispatcher) {
                     renderVector(
                         index, visibleLayer, d.fingerprint, layerKey,
-                        hiddenEntities.toSet(),
                         effectiveAlpha, snapScale, snapOx, snapOy,
                         snapW, snapH,
                         isCurrent = { gen == renderGen[0] },
@@ -1870,6 +1869,7 @@ private fun App() {
                         // the phone does not expose unrendered corners.
                         marginFrac = if (headingUp) 0.55 else 0.3,
                         coverRotation = headingUp,
+                        hiddenEntities = hiddenEntities.toSet(),
                     )
                 }
                 if (result != null && gen == renderGen[0]) {

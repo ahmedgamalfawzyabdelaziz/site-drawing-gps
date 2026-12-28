@@ -99,7 +99,6 @@ fun renderVector(
     visibleLayer: BooleanArray,
     fingerprint: String,
     layerKey: Int,
-    hiddenEntities: Set<Int> = emptySet(),
     alpha: Float,
     viewScale: Double,
     viewOx: Double,
@@ -110,6 +109,7 @@ fun renderVector(
     rotationDeg: Double = 0.0,
     marginFrac: Double = 0.3,
     coverRotation: Boolean = false,
+    hiddenEntities: Set<Int> = emptySet(),
 ): RenderedVector? {
     // Cooperative cancellation: coroutine cancellation alone cannot
     // stop this CPU loop, so a superseded render (e.g. rapid layer
