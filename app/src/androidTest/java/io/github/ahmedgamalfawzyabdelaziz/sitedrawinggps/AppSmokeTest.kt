@@ -1525,17 +1525,37 @@ class AppSmokeTest {
                     ) != null,
                 )
                 shot(scenario, "ar-install-permission-needed.png")
-                // Route to system settings.
-                device.findObject(By.text("اسمح بالتثبيت"))?.click()
+                // Route to system settings. Compose merged
+                // semantics: tap the button node by description,
+                // retrying with a coordinate tap at its centre
+                // (node clicks intermittently miss on this gate).
                 var leftApp = false
-                val deadline = System.currentTimeMillis() + 10_000
+                val deadline = System.currentTimeMillis() + 30_000
                 while (System.currentTimeMillis() < deadline && !leftApp) {
-                    leftApp = device.currentPackageName != pkg
-                    if (!leftApp) Thread.sleep(500)
+                    val btn = device.findObject(By.desc("اسمح بالتثبيت"))
+                        ?: device.findObject(By.text("اسمح بالتثبيت"))
+                    if (btn != null) {
+                        val b = btn.visibleBounds
+                        device.click(b.centerX(), b.centerY())
+                    }
+                    val waitUntil = System.currentTimeMillis() + 4_000
+                    while (
+                        System.currentTimeMillis() < waitUntil && !leftApp
+                    ) {
+                        leftApp = device.currentPackageName != pkg
+                        if (!leftApp) Thread.sleep(400)
+                    }
                 }
+                val gateLog = File(context.filesDir, "diagnostics.txt")
+                    .takeIf { it.exists() }?.readText() ?: ""
                 assertTrue(
                     "allow button did not open system settings " +
-                        "(foreground=${device.currentPackageName})",
+                        "(foreground=${device.currentPackageName}, " +
+                        "settingsOpened=" +
+                        gateLog.contains("permission-settings-opened") +
+                        ", settingsFailed=" +
+                        gateLog.contains("permission-settings-failed") +
+                        ")",
                     leftApp,
                 )
                 device.pressBack()
