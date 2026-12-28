@@ -1658,13 +1658,28 @@ class AppSmokeTest {
                 obj.click()
                 Thread.sleep(700)
             }
-            // Satellite on/off (description gains a check mark).
-            tapDesc("قمر صناعي")
-            val satOn = device.wait(
-                Until.findObject(By.desc("قمر صناعي ✓")), 5_000,
+            // Satellite on/off; log is ground truth (the
+            // accessibility tree lags the dynamic description).
+            val diag = File(
+                InstrumentationRegistry.getInstrumentation()
+                    .targetContext.filesDir,
+                "diagnostics.txt",
             )
-            assertTrue("satellite did not toggle on", satOn != null)
-            satOn.click()
+            diag.delete()
+            var satOn = false
+            repeat(3) {
+                if (!satOn) {
+                    device.findObject(By.desc("قمر صناعي"))?.click()
+                    Thread.sleep(800)
+                    satOn = device.findObject(
+                        By.desc("قمر صناعي ✓"),
+                    ) != null || (diag.exists() &&
+                        diag.readText().contains("satellite: on=true"))
+                }
+            }
+            assertTrue("satellite did not toggle on", satOn)
+            device.findObject(By.desc("قمر صناعي ✓"))?.click()
+                ?: device.findObject(By.desc("قمر صناعي"))?.click()
             Thread.sleep(700)
             // Measure on/off.
             tapDesc("قياس")
