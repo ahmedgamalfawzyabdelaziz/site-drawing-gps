@@ -1551,10 +1551,9 @@ class AppSmokeTest {
                 assertTrue(
                     "allow button did not open system settings " +
                         "(foreground=${device.currentPackageName}, " +
-                        "settingsOpened=" +
-                        gateLog.contains("permission-settings-opened") +
-                        ", settingsFailed=" +
-                        gateLog.contains("permission-settings-failed") +
+                        "log=" + gateLog.lineSequence()
+                            .filter { it.contains("permission-settings") }
+                            .joinToString(" | ") +
                         ")",
                     leftApp,
                 )

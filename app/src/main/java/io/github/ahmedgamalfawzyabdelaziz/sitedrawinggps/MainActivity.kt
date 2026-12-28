@@ -759,22 +759,41 @@ private fun App() {
     }
 
     fun openInstallPermissionSettings() {
-        try {
-            DiagLog.log(
-                context, "update: install permission-settings-opened",
-            )
-            context.startActivity(unknownSourcesIntent(context))
-        } catch (e: Exception) {
-            updateState = "تعذر فتح شاشة السماح " +
-                "(${e.javaClass.simpleName}). افتح إعدادات الهاتف " +
-                "← التطبيقات ← «أنا فين؟» ← السماح بالتثبيت من " +
-                "هذا المصدر"
-            DiagLog.log(
-                context,
-                "update: install permission-settings-failed " +
-                    e.javaClass.simpleName,
-            )
+        // Some devices/emulators have no activity for the
+        // package-specific unknown-sources screen: fall back
+        // to the generic list, then app details, and only
+        // then explain the manual route. Never silent.
+        val attempts = listOf(
+            "package" to unknownSourcesIntent(context),
+            "generic" to Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            ),
+            "app-details" to Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + context.packageName),
+            ),
+        )
+        for ((name, intent) in attempts) {
+            try {
+                context.startActivity(intent)
+                DiagLog.log(
+                    context,
+                    "update: install permission-settings-opened " +
+                        "via=$name",
+                )
+                return
+            } catch (e: Exception) {
+                DiagLog.log(
+                    context,
+                    "update: install permission-settings-failed " +
+                        "via=$name ${e.javaClass.simpleName}: " +
+                        "${e.message}",
+                )
+            }
         }
+        updateState = "تعذر فتح شاشة السماح. افتح إعدادات الهاتف " +
+            "← التطبيقات ← «أنا فين؟» ← السماح بالتثبيت من " +
+            "هذا المصدر، وبعدين ارجع هنا"
     }
 
     // Returning from the unknown-sources settings (or any
