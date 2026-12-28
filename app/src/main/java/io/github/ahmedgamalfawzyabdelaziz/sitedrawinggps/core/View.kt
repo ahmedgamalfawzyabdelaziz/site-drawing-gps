@@ -89,15 +89,28 @@ data class ViewTransform(
     }
 
     companion object {
-        fun fit(bounds: Bounds, canvasW: Double, canvasH: Double): ViewTransform {
+        fun fit(
+            bounds: Bounds,
+            canvasW: Double,
+            canvasH: Double,
+            rotationDeg: Double = 0.0,
+        ): ViewTransform {
             val w = max(bounds.width, 1e-9)
             val h = max(bounds.height, 1e-9)
-            val s = min(canvasW / w, canvasH / h) * 0.95
-            return ViewTransform(
-                scale = s,
-                ox = canvasW / 2 - (bounds.minX + w / 2) * s,
-                oy = canvasH / 2 + (bounds.minY + h / 2) * s,
-            )
+            // Fit the ROTATED extent: in compass mode the drawing
+            // is turned, so fitting the north-up width/height
+            // left corners off-screen at most headings and the
+            // fit button looked like it did nothing useful
+            // (phone report 2026-12-28, compass on far from site).
+            val rad = Math.toRadians(rotationDeg)
+            val c = kotlin.math.abs(cos(rad))
+            val sn = kotlin.math.abs(sin(rad))
+            val rw = w * c + h * sn
+            val rh = w * sn + h * c
+            val s = min(canvasW / rw, canvasH / rh) * 0.95
+            val centre = Pt(bounds.minX + w / 2, bounds.minY + h / 2)
+            return ViewTransform(s, 0.0, 0.0, rotationDeg)
+                .centeredOn(centre, canvasW, canvasH)
         }
     }
 }

@@ -1062,13 +1062,20 @@ private fun App() {
         viewRot = v.rotationDeg
     }
 
-    fun fitView(d: LoadedDrawing) {
-        val v = ViewTransform.fit(
-            d.fitBounds, canvasW.toDouble(), canvasH.toDouble(),
-        ).withRotation(
-            viewRot, canvasW.toDouble() / 2, canvasH.toDouble() / 2,
+    fun fitView(d: LoadedDrawing, userAction: Boolean = false) {
+        // Fit is an explicit view choice: GPS follow must not
+        // undo it on the next 1-second fix. Far from the site
+        // with follow on, fit centred the drawing and follow
+        // immediately re-centred on the GPS point, so the fit
+        // button looked broken and the drawing vanished
+        // (phone report 2026-12-28).
+        if (userAction) followGps = false
+        applyView(
+            ViewTransform.fit(
+                d.fitBounds, canvasW.toDouble(), canvasH.toDouble(),
+                viewRot,
+            ),
         )
-        applyView(v)
     }
 
     fun storageFile(d: LoadedDrawing): File =
@@ -1872,11 +1879,17 @@ private fun App() {
         val d = drawing
         if (p != null && d != null && followGps && tracking) {
             val vis = gpsVisibility(
-                p, d.bounds, currentView(),
+                p, d.fitBounds, currentView(),
                 canvasW.toDouble(), canvasH.toDouble(),
             )
             // Never auto-centre on a point outside the drawing:
             // that throws the drawing off-screen entirely.
+            // Judged against the robust fit bounds, NOT the full
+            // bounds: far outliers inflate the full bounds so a
+            // user kilometres away still counted as "inside",
+            // follow centred on their GPS point, the drawing
+            // vanished (drawn=0 renders) and fit was undone on
+            // the next fix (phone report 2026-12-28).
             if (vis is GpsVisibility.OffScreen) centerOnGps()
         }
     }
@@ -1947,7 +1960,7 @@ private fun App() {
                     null
                 } else {
                     gpsVisibility(
-                        p, d.bounds,
+                        p, d.fitBounds,
                         currentView(),
                         canvasW.toDouble(), canvasH.toDouble(),
                     )
@@ -2397,7 +2410,7 @@ private fun App() {
                     val stale = (locationAgeSec() ?: 0) > 15
                     val marker = if (stale) Color.Gray else GpsBlue
                     val vis = gpsVisibility(
-                        gps, d.bounds, currentView(),
+                        gps, d.fitBounds, currentView(),
                         size.width.toDouble(), size.height.toDouble(),
                     )
                     if (vis is GpsVisibility.OnScreen) {
@@ -2621,7 +2634,7 @@ private fun App() {
                     }
                 }
                 RailItem("fit", "ملاءمة", "ملاءمة الشاشة", selected = false) {
-                    drawing?.let { fitView(it) }
+                    drawing?.let { fitView(it, userAction = true) }
                 }
                 RailItem("tools", "أدوات", "الأدوات", selected = showTools) {
                     showTools = !showTools
@@ -2902,7 +2915,7 @@ private fun App() {
                                 openUri(Uri.parse(lastDrawingUri))
                             }
                         }
-                        Chip("ملاءمة الشاشة") { drawing?.let { fitView(it) } }
+                        Chip("ملاءمة الشاشة") { drawing?.let { fitView(it, userAction = true) } }
                         Chip("الطبقات", selected = showLayers) {
                             showTools = false
                             showLayers = true

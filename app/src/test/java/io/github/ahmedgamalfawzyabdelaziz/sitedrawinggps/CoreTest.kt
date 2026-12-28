@@ -631,6 +631,56 @@ class CoreTest {
     }
 
     @Test
+    fun fitWithCompassRotationCentresWholeDrawing() {
+        // Phone report 2026-12-28: compass on, far from site,
+        // drawing disappeared and fit did not re-centre it.
+        // Fit must centre the robust bounds and keep every
+        // corner on screen at any heading.
+        val bounds = Bounds(400_000.0, 800_000.0, 401_000.0, 800_400.0)
+        val w = 1080.0
+        val h = 2400.0
+        for (heading in listOf(0.0, 30.0, 90.0, 137.0, 200.0, 359.0)) {
+            val v = ViewTransform.fit(bounds, w, h, -heading)
+            val centre = v.drawingToScreen(Pt(400_500.0, 800_200.0))
+            assertEquals("heading=$heading cx", w / 2, centre.x, 1e-6)
+            assertEquals("heading=$heading cy", h / 2, centre.y, 1e-6)
+            for (corner in listOf(
+                Pt(bounds.minX, bounds.minY), Pt(bounds.maxX, bounds.minY),
+                Pt(bounds.minX, bounds.maxY), Pt(bounds.maxX, bounds.maxY),
+            )) {
+                val s = v.drawingToScreen(corner)
+                assertTrue(
+                    "heading=$heading corner=$corner screen=$s",
+                    s.x in 0.0..w && s.y in 0.0..h,
+                )
+            }
+            // Rotating further around screen centre (compass
+            // updates) never moves the centre off screen.
+            val turned = v.withRotation(-heading - 45.0, w / 2, h / 2)
+            val c2 = turned.drawingToScreen(Pt(400_500.0, 800_200.0))
+            assertEquals(w / 2, c2.x, 1e-6)
+            assertEquals(h / 2, c2.y, 1e-6)
+        }
+    }
+
+    @Test
+    fun farGpsInsideInflatedFullBoundsIsOutsideRobustBounds() {
+        // Same report: full bounds inflated by a far outlier
+        // made a distant user count as inside the drawing, so
+        // GPS follow flung the view to them (drawn=0) and
+        // undid fit. Against robust bounds they are outside,
+        // and follow (OffScreen only) never centres on them.
+        val robust = Bounds(400_000.0, 800_000.0, 401_000.0, 800_400.0)
+        val full = Bounds(0.0, 0.0, 401_000.0, 800_400.0)
+        val far = Pt(200_000.0, 400_000.0)
+        val view = ViewTransform.fit(robust, 1080.0, 2400.0, -80.0)
+        val againstFull = gpsVisibility(far, full, view, 1080.0, 2400.0)
+        assertTrue(againstFull is GpsVisibility.OffScreen)
+        val againstRobust = gpsVisibility(far, robust, view, 1080.0, 2400.0)
+        assertTrue(againstRobust is GpsVisibility.OutsideDrawing)
+    }
+
+    @Test
     fun downloadProgressPercentMovesAndLabels() {
         // Fake throttled download: percent must move 0 -> 100,
         // never freeze, with MB and speed in the label.
