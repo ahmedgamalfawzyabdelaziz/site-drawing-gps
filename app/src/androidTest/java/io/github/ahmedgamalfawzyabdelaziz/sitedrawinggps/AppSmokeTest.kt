@@ -1633,6 +1633,10 @@ class AppSmokeTest {
                         "foreground=${device.currentPackageName}",
                     log.contains("installer-opened"),
                 )
+                // Dismiss the installer's parse-error dialog so
+                // scenario close does not race it.
+                device.pressBack()
+                device.wait(Until.hasObject(By.pkg(pkg)), 10_000)
             }
         } finally {
             setInstallAppOp("default")
