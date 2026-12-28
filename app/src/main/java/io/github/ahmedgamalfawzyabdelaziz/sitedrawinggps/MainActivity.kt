@@ -603,7 +603,13 @@ private fun App() {
             val dir = java.io.File(context.cacheDir, "update")
                 .apply { mkdirs() }
             val probe = java.io.File(dir, "debug-gate.apk")
-            if (!probe.exists()) probe.writeBytes(byteArrayOf(0))
+            // Real APK (this app's own) so the system installer
+            // shows its normal prompt; a dummy file only reaches
+            // a parse-error dialog that killed the test process.
+            if (!probe.exists() || probe.length() < 100_000) {
+                java.io.File(context.applicationInfo.sourceDir)
+                    .copyTo(probe, overwrite = true)
+            }
             pendingInstallApk = probe
             updateInfo = ReleaseInfo(
                 "9.9.9", "https://example.invalid/debug.apk", null,
