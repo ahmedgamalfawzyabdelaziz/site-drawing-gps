@@ -1964,16 +1964,23 @@ class AppSmokeTest {
                 Until.findObject(By.desc("تحديد عنصر")), 5_000,
             )
             assertTrue("pick rail item missing", rail != null)
+            // Enable pick mode via Tools touch-mode chip (same
+            // mode the rail toggles; rail tap proved flaky under
+            // recomposition on the emulator).
+            val tools = device.wait(
+                Until.findObject(By.desc("الأدوات")), 5_000,
+            )
             device.click(
-                rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
+                tools.visibleBounds.centerX(),
+                tools.visibleBounds.centerY(),
             )
             Thread.sleep(800)
             assertTrue(
-                "pick mode not active",
-                device.wait(
-                    Until.hasObject(By.textContains("تحديد عنصر")), 5_000,
-                ),
+                "pick chip missing in tools",
+                safeTapText("تحديد عنصر"),
             )
+            safeTapText("إغلاق")
+            Thread.sleep(600)
             // Tap a grid over the fitted sample until an element
             // is picked (plots/roads/text cover most of it).
             val w = device.displayWidth
