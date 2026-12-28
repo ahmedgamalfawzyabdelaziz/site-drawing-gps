@@ -2324,8 +2324,12 @@ private fun App() {
                                 if (pressed.isEmpty()) {
                                     val up = event.changes
                                         .firstOrNull { it.id == down.id }
+                                    // Generous tap window: a slow tap
+                                    // (gloves on site, slow device)
+                                    // must still pick/measure; long
+                                    // press has no other meaning here.
                                     if (!multi && !moved && up != null &&
-                                        up.uptimeMillis - downTime < 400
+                                        up.uptimeMillis - downTime < 1000
                                     ) {
                                         onTap(up.position)
                                     }
