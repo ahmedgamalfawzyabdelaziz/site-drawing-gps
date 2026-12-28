@@ -2020,4 +2020,158 @@ class AppSmokeTest {
             assertTrue(safeTapText("إغلاق"))
         }
     }
+
+    @Test
+    fun manualTwistRotationAnd3dMode() {
+        // v0.4.0: two-finger twist rotates by hand (GPS/compass
+        // off), north indicator shows angle and resets; 3D tilt
+        // toggle + extrusion chip; pick still works under tilt.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        val diag = File(
+            InstrumentationRegistry.getInstrumentation()
+                .targetContext.filesDir,
+            "diagnostics.txt",
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            diag.delete()
+            val w = device.displayWidth.toFloat()
+            val h = device.displayHeight.toFloat()
+            val cx = w * 0.45f
+            val cy = h * 0.55f
+            val r = 260f
+            fun dispatch(
+                action: Int, pts: List<Pair<Float, Float>>, t: Long,
+            ) {
+                val props = pts.mapIndexed { i, _ ->
+                    android.view.MotionEvent.PointerProperties().apply {
+                        id = i
+                        toolType = android.view.MotionEvent.TOOL_TYPE_FINGER
+                    }
+                }.toTypedArray()
+                val coords = pts.map { (x, y) ->
+                    android.view.MotionEvent.PointerCoords().apply {
+                        this.x = x
+                        this.y = y
+                        pressure = 1f
+                        size = 1f
+                    }
+                }.toTypedArray()
+                val ev = android.view.MotionEvent.obtain(
+                    t, t, action, pts.size, props, coords,
+                    0, 0, 1f, 1f, 0, 0, 0, 0,
+                )
+                scenario.onActivity { it.dispatchTouchEvent(ev) }
+                ev.recycle()
+            }
+            val t0 = android.os.SystemClock.uptimeMillis()
+            fun pt(deg: Double, sign: Double): Pair<Float, Float> {
+                val rad = Math.toRadians(deg)
+                return (cx + sign * r * kotlin.math.cos(rad)).toFloat() to
+                    (cy + sign * r * kotlin.math.sin(rad)).toFloat()
+            }
+            dispatch(
+                android.view.MotionEvent.ACTION_DOWN,
+                listOf(pt(0.0, 1.0)), t0,
+            )
+            dispatch(
+                android.view.MotionEvent.ACTION_POINTER_DOWN or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(pt(0.0, 1.0), pt(0.0, -1.0)), t0 + 50,
+            )
+            for (step in 1..8) {
+                val deg = step * 5.0
+                dispatch(
+                    android.view.MotionEvent.ACTION_MOVE,
+                    listOf(pt(deg, 1.0), pt(deg, -1.0)),
+                    t0 + 50 + step * 40L,
+                )
+                Thread.sleep(60)
+            }
+            dispatch(
+                android.view.MotionEvent.ACTION_POINTER_UP or
+                    (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                listOf(pt(40.0, 1.0), pt(40.0, -1.0)), t0 + 450,
+            )
+            dispatch(
+                android.view.MotionEvent.ACTION_UP,
+                listOf(pt(40.0, 1.0)), t0 + 500,
+            )
+            Thread.sleep(900)
+            assertTrue(
+                "north indicator missing after manual twist",
+                device.wait(
+                    Until.hasObject(
+                        By.desc("الشمال — دوس للرجوع لوضع الشمال"),
+                    ),
+                    5_000,
+                ),
+            )
+            assertTrue(
+                "manual-rotate not logged",
+                diag.exists() &&
+                    diag.readText().contains("view: manual-rotate"),
+            )
+            shot(scenario, "manual-rotate.png")
+            // North tap resets to north-up.
+            device.findObject(
+                By.desc("الشمال — دوس للرجوع لوضع الشمال"),
+            )?.click()
+            Thread.sleep(800)
+            // 3D on: chip + screenshot + pick under tilt.
+            val rail3d = device.wait(
+                Until.findObject(By.desc("وضع ثلاثي الأبعاد")), 5_000,
+            )
+            assertTrue("3D rail item missing", rail3d != null)
+            device.click(
+                rail3d.visibleBounds.centerX(),
+                rail3d.visibleBounds.centerY(),
+            )
+            Thread.sleep(1_200)
+            assertTrue(
+                "extrusion chip missing in 3D",
+                device.wait(
+                    Until.hasObject(By.textContains("المجسمات")), 5_000,
+                ),
+            )
+            assertTrue(
+                "3d on not logged",
+                diag.exists() && diag.readText().contains("3d: on=true"),
+            )
+            shot(scenario, "tilt-3d.png")
+            // Pick under tilt: tap grid until an element card shows.
+            device.findObject(By.desc("تحديد عنصر"))?.click()
+            Thread.sleep(700)
+            var picked = false
+            outer@ for (fy in listOf(0.55f, 0.65f, 0.45f, 0.75f, 0.38f)) {
+                for (fx in listOf(0.45f, 0.55f, 0.35f, 0.65f)) {
+                    device.executeShellCommand(
+                        "input tap ${(w * fx).toInt()} ${(h * fy).toInt()}",
+                    )
+                    Thread.sleep(600)
+                    if (device.findObject(
+                            By.textContains("العنصر المحدد"),
+                        ) != null
+                    ) {
+                        picked = true
+                        break@outer
+                    }
+                }
+            }
+            assertTrue("no element picked under 3D tilt", picked)
+            device.findObject(By.text("إغلاق"))?.click()
+            Thread.sleep(500)
+            // 3D off again.
+            val rail3dOn = device.findObject(By.desc("وضع ثلاثي الأبعاد ✓"))
+            assertTrue("3D on state missing", rail3dOn != null)
+            device.click(
+                rail3dOn!!.visibleBounds.centerX(),
+                rail3dOn.visibleBounds.centerY(),
+            )
+            Thread.sleep(800)
+        }
+    }
 }

@@ -78,6 +78,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -136,6 +137,12 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pickEntity
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.applyHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.extrusionCandidates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeRotDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
 import java.io.File
 import java.util.Locale
 import java.net.HttpURLConnection
@@ -156,6 +163,9 @@ import org.json.JSONObject
 import kotlinx.coroutines.launch
 
 private const val MAX_FILE_BYTES = 64L * 1024 * 1024
+
+/** Perspective tilt pitch for 3D mode (car-navigation look). */
+private const val TILT_PITCH_DEG = 50.0
 
 // Fixed blueprint identity (reference-inspired, not copied): deep navy
 // canvas, pale CAD lines, cyan crosshair and blue GPS point. Explicit
@@ -375,6 +385,14 @@ private fun RailIcon(kind: String, color: Color, modifier: Modifier) {
                 line(0.5f, 0.84f, 0.38f, 0.5f); line(0.38f, 0.5f, 0.5f, 0.16f)
                 drawCircle(color, w * 0.07f, center)
             }
+            "3d" -> {
+                // Cube: front square + offset back square + joins.
+                line(0.18f, 0.38f, 0.68f, 0.38f); line(0.68f, 0.38f, 0.68f, 0.88f)
+                line(0.68f, 0.88f, 0.18f, 0.88f); line(0.18f, 0.88f, 0.18f, 0.38f)
+                line(0.36f, 0.14f, 0.86f, 0.14f); line(0.86f, 0.14f, 0.86f, 0.64f)
+                line(0.18f, 0.38f, 0.36f, 0.14f); line(0.68f, 0.38f, 0.86f, 0.14f)
+                line(0.68f, 0.88f, 0.86f, 0.64f)
+            }
             "fit" -> {
                 line(0.08f, 0.32f, 0.08f, 0.08f); line(0.08f, 0.08f, 0.32f, 0.08f)
                 line(0.68f, 0.08f, 0.92f, 0.08f); line(0.92f, 0.08f, 0.92f, 0.32f)
@@ -513,8 +531,26 @@ private fun App() {
     var viewOx by remember { mutableStateOf(0.0) }
     var viewOy by remember { mutableStateOf(0.0) }
     // Compass heading-up: viewRot = -heading; 0 = north-up.
-    var viewRot by remember { mutableStateOf(0.0) }
+    // Manual two-finger twist (v0.4.0) owns viewRot whenever the
+    // compass is off — GPS on/off does not matter — and persists
+    // across restarts; compass overrides it while active and
+    // hands it back when switched off.
+    val viewPrefs = remember {
+        context.getSharedPreferences("state", Context.MODE_PRIVATE)
+    }
+    var manualRot by remember {
+        mutableStateOf(
+            normalizeRotDeg(
+                viewPrefs.getFloat("manualRot", 0f).toDouble(),
+            ),
+        )
+    }
+    var viewRot by remember { mutableStateOf(manualRot) }
     var headingUp by remember { mutableStateOf(false) }
+    // Perspective tilt ("3D", v0.4.0): plane projected like car
+    // navigation; closed footprints extruded with assumed height.
+    var tilt3d by remember { mutableStateOf(false) }
+    var extrude3d by remember { mutableStateOf(true) }
     var headingDeg by remember { mutableStateOf<Double?>(null) }
     var canvasW by remember { mutableStateOf(1f) }
     var canvasH by remember { mutableStateOf(1f) }
@@ -1867,8 +1903,8 @@ private fun App() {
                         rotationDeg = snapRot,
                         // Wider margin in compass mode so rotating
                         // the phone does not expose unrendered corners.
-                        marginFrac = if (headingUp) 0.55 else 0.3,
-                        coverRotation = headingUp,
+                        marginFrac = if (headingUp || snapRot != 0.0) 0.55 else 0.3,
+                        coverRotation = headingUp || snapRot != 0.0,
                         hiddenEntities = hiddenEntities.toSet(),
                     )
                 }
@@ -1957,8 +1993,24 @@ private fun App() {
         }
     }
 
-    fun screenToDrawing(offset: Offset): Pt =
-        currentView().screenToDrawing(offset.x.toDouble(), offset.y.toDouble())
+    /** Screen tap -> plane coords (undo 3D tilt) -> drawing. */
+    fun screenToPlane(offset: Offset): Offset {
+        if (!tilt3d || canvasW <= 1f || canvasH <= 1f) return offset
+        val q = applyHomography(
+            tiltInverseHomography(
+                canvasW.toDouble(), canvasH.toDouble(), TILT_PITCH_DEG,
+            ),
+            offset.x.toDouble(), offset.y.toDouble(),
+        )
+        return Offset(q.x.toFloat(), q.y.toFloat())
+    }
+
+    fun screenToDrawing(offset: Offset): Pt {
+        val plane = screenToPlane(offset)
+        return currentView().screenToDrawing(
+            plane.x.toDouble(), plane.y.toDouble(),
+        )
+    }
 
     fun snapped(p: Pt): Pt {
         val d = drawing ?: return p
@@ -2283,6 +2335,17 @@ private fun App() {
                 }
             }
         }
+        // Extrudable footprints for 3D mode, computed once per
+        // drawing (capped in core), never per frame.
+        val extrusions = remember(drawing?.fingerprint) {
+            val d0 = drawing
+            val vec = d0?.vector
+            if (d0 == null || vec == null) {
+                emptyList()
+            } else {
+                extrusionCandidates(vec.entities, d0.fitBounds)
+            }
+        }
         // Viewer: drawing dominates; rail + panels float over it.
         Box(
             modifier = Modifier.fillMaxWidth().weight(1f)
@@ -2308,7 +2371,7 @@ private fun App() {
                     // centroid (core ViewTransform, unit-tested), and
                     // a pointer-count change only resets the baseline
                     // without moving the view.
-                    .pointerInput(mode, drawing, snapOn) {
+                    .pointerInput(mode, drawing, snapOn, tilt3d, headingUp) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             var prev = mapOf(down.id to down.position)
@@ -2316,6 +2379,8 @@ private fun App() {
                             val downTime = down.uptimeMillis
                             var moved = false
                             var multi = false
+                            var twistWarned = false
+                            var totalTwist = 0.0
                             var totalPan = Offset.Zero
                             var totalZoom = 1f
                             while (true) {
@@ -2354,9 +2419,15 @@ private fun App() {
                                         moved = true
                                     }
                                     if (moved && delta != Offset.Zero) {
+                                        // Pan in plane coords so a
+                                        // finger drag tracks the
+                                        // drawing under 3D tilt too.
+                                        val planeDelta =
+                                            screenToPlane(cur.getValue(id)) -
+                                                screenToPlane(prev.getValue(id))
                                         val v = currentView().pannedBy(
-                                            delta.x.toDouble(),
-                                            delta.y.toDouble(),
+                                            planeDelta.x.toDouble(),
+                                            planeDelta.y.toDouble(),
                                         )
                                         viewOx = v.ox
                                         viewOy = v.oy
@@ -2377,16 +2448,48 @@ private fun App() {
                                         1f
                                     }
                                     val pan = curCentroid - prevCentroid
-                                    val v = currentView().zoomedAt(
-                                        prevCentroid.x.toDouble(),
-                                        prevCentroid.y.toDouble(),
-                                        pan.x.toDouble(),
-                                        pan.y.toDouble(),
+                                    // Two-finger twist rotates the
+                                    // drawing by hand (v0.4.0);
+                                    // compass heading-up wins
+                                    // while it is on.
+                                    val pa = prev.values.toList()
+                                    val ca = cur.values.toList()
+                                    var twist = if (pa.size >= 2 && ca.size >= 2) {
+                                        twistDeltaDeg(
+                                            pa[0].x.toDouble(), pa[0].y.toDouble(),
+                                            pa[1].x.toDouble(), pa[1].y.toDouble(),
+                                            ca[0].x.toDouble(), ca[0].y.toDouble(),
+                                            ca[1].x.toDouble(), ca[1].y.toDouble(),
+                                        )
+                                    } else {
+                                        0.0
+                                    }
+                                    if (headingUp && twist != 0.0) {
+                                        twist = 0.0
+                                        if (!twistWarned) {
+                                            twistWarned = true
+                                            toast(
+                                                "البوصلة شغالة وهي اللي بتدوّر اللوحة؛ " +
+                                                    "اقفلها عشان تدوّر بصباعين",
+                                            )
+                                        }
+                                    }
+                                    val planePrev = screenToPlane(prevCentroid)
+                                    val planePan =
+                                        screenToPlane(curCentroid) - planePrev
+                                    val v = currentView().transformedAt(
+                                        planePrev.x.toDouble(),
+                                        planePrev.y.toDouble(),
+                                        planePan.x.toDouble(),
+                                        planePan.y.toDouble(),
                                         zoom.toDouble(),
+                                        twist,
                                     )
                                     viewScale = v.scale
                                     viewOx = v.ox
                                     viewOy = v.oy
+                                    viewRot = v.rotationDeg
+                                    totalTwist += twist
                                     totalPan += pan
                                     totalZoom *= zoom
                                     followGps = false
@@ -2395,11 +2498,23 @@ private fun App() {
                                 prev = cur
                             }
                             if (moved) {
+                                if (!headingUp && totalTwist != 0.0) {
+                                    manualRot = viewRot
+                                    viewPrefs.edit()
+                                        .putFloat("manualRot", viewRot.toFloat())
+                                        .apply()
+                                    DiagLog.log(
+                                        context,
+                                        "view: manual-rotate deg=" +
+                                            "%.0f".format(viewRot),
+                                    )
+                                }
                                 DiagLog.log(
                                     context,
                                     "gesture: panPx=" +
                                         totalPan.getDistance().toInt() +
-                                        " zoom=" + "%.2f".format(totalZoom),
+                                        " zoom=" + "%.2f".format(totalZoom) +
+                                        " twist=" + "%.0f".format(totalTwist),
                                 )
                             }
                         }
@@ -2424,6 +2539,37 @@ private fun App() {
                 fun sp(x: Double, y: Double): Offset {
                     val q = vt.drawingToScreen(Pt(x, y))
                     return Offset(q.x.toFloat(), q.y.toFloat())
+                }
+                // 3D tilt: the whole plane (grid already drawn flat
+                // behind, satellite, drawing, overlays, GPS) is
+                // projected by one homography, so everything stays
+                // aligned; taps undo the same transform.
+                val tiltM = if (tilt3d) {
+                    tiltHomography(
+                        size.width.toDouble(), size.height.toDouble(),
+                        TILT_PITCH_DEG,
+                    )
+                } else {
+                    null
+                }
+                if (tiltM != null) {
+                    // Sky/horizon above the tilted plane.
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color(0xFF0A2A44), Navy),
+                            startY = 0f,
+                            endY = size.height * 0.34f,
+                        ),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width, size.height * 0.34f,
+                        ),
+                    )
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.save()
+                        val m = Matrix()
+                        m.setValues(FloatArray(9) { tiltM[it].toFloat() })
+                        canvas.nativeCanvas.concat(m)
+                    }
                 }
 
                 // Satellite tiles under the drawing (optional, online).
@@ -2556,6 +2702,21 @@ private fun App() {
                         drawLine(Cyan, Offset(centre.x + 14f, centre.y), Offset(centre.x + tick, centre.y), 2.5f)
                         drawLine(Cyan, Offset(centre.x, centre.y - tick), Offset(centre.x, centre.y - 14f), 2.5f)
                         drawLine(Cyan, Offset(centre.x, centre.y + 14f), Offset(centre.x, centre.y + tick), 2.5f)
+                        // Heading cone (car-navigation style) when
+                        // the compass has a live heading.
+                        headingDeg?.let { hd ->
+                            val coneR = ring + 52f
+                            drawArc(
+                                color = Color(0x4422D3EE),
+                                startAngle = (hd + viewRot - 90.0 - 24.0).toFloat(),
+                                sweepAngle = 48f,
+                                useCenter = true,
+                                topLeft = Offset(centre.x - coneR, centre.y - coneR),
+                                size = androidx.compose.ui.geometry.Size(
+                                    coneR * 2, coneR * 2,
+                                ),
+                            )
+                        }
                         drawCircle(marker, 12f, centre)
                         drawCircle(Color.White, 12f, centre, style = Stroke(3f))
                         drawCircle(Color.White, 4f, centre)
@@ -2593,6 +2754,95 @@ private fun App() {
                         }
                         drawPath(arrow, Cyan)
                     }
+                }
+                if (tiltM != null) {
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.restore()
+                    }
+                    // Extruded closed footprints (plots/buildings)
+                    // as simple blocks. Height is ASSUMED from
+                    // footprint size — the sheet has no real
+                    // heights and the UI says so. Bounded: cached
+                    // candidates, viewport-culled, per-frame cap,
+                    // far-to-near so nearer blocks overlap right.
+                    val vec = d.vector
+                    if (extrude3d && vec != null) {
+                        data class Block(
+                            val base: List<Offset>,
+                            val heightPx: Float,
+                            val cy: Float,
+                        )
+                        val blocks = ArrayList<Block>()
+                        for (ex in extrusions) {
+                            if (ex.entityIndex in hiddenEntities) continue
+                            val e = vec.entities[ex.entityIndex]
+                            if (layerVisible[e.layer] == false) continue
+                            val base = e.points.map { pt ->
+                                val plane = sp(pt.x, pt.y)
+                                val q = applyHomography(
+                                    tiltM,
+                                    plane.x.toDouble(), plane.y.toDouble(),
+                                )
+                                Offset(q.x.toFloat(), q.y.toFloat())
+                            }
+                            val minX = base.minOf { it.x }
+                            val maxX = base.maxOf { it.x }
+                            val minY = base.minOf { it.y }
+                            val maxY = base.maxOf { it.y }
+                            if (maxX < 0f || minX > size.width ||
+                                maxY < 0f || minY > size.height
+                            ) {
+                                continue
+                            }
+                            if (maxX - minX < 16f) continue
+                            val heightPx = (ex.heightUnits * viewScale * 0.5)
+                                .toFloat().coerceIn(5f, 150f)
+                            blocks.add(
+                                Block(base, heightPx, (minY + maxY) / 2f),
+                            )
+                            if (blocks.size >= 600) break
+                        }
+                        blocks.sortBy { it.cy }
+                        for (b in blocks.take(250)) {
+                            val top = b.base.map {
+                                Offset(it.x, it.y - b.heightPx)
+                            }
+                            for (i in b.base.indices) {
+                                val j = (i + 1) % b.base.size
+                                val side = Path().apply {
+                                    moveTo(b.base[i].x, b.base[i].y)
+                                    lineTo(b.base[j].x, b.base[j].y)
+                                    lineTo(top[j].x, top[j].y)
+                                    lineTo(top[i].x, top[i].y)
+                                    close()
+                                }
+                                drawPath(side, Color(0xB30B3049))
+                            }
+                            val roof = Path().apply {
+                                top.forEachIndexed { i, o ->
+                                    if (i == 0) moveTo(o.x, o.y)
+                                    else lineTo(o.x, o.y)
+                                }
+                                close()
+                            }
+                            drawPath(roof, Color(0xB3145A72))
+                            drawPath(
+                                roof, Color(0xAA22D3EE),
+                                style = Stroke(width = 1.5f),
+                            )
+                        }
+                    }
+                    // Horizon fade so the far plane melts into sky.
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color(0xE607131F), Color.Transparent),
+                            startY = 0f,
+                            endY = size.height * 0.30f,
+                        ),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width, size.height * 0.30f,
+                        ),
+                    )
                 }
                 if (satelliteOn) {
                     drawIntoCanvas { canvas ->
@@ -2765,12 +3015,20 @@ private fun App() {
                     if (headingUp) {
                         headingUp = false
                         val v = currentView().withRotation(
-                            0.0, canvasW.toDouble() / 2, canvasH.toDouble() / 2,
+                            manualRot,
+                            canvasW.toDouble() / 2, canvasH.toDouble() / 2,
                         )
                         viewOx = v.ox
                         viewOy = v.oy
-                        viewRot = 0.0
-                        toast("رجعت اللوحة ثابتة على الشمال")
+                        viewRot = manualRot
+                        toast(
+                            if (manualRot == 0.0) {
+                                "رجعت اللوحة ثابتة على الشمال"
+                            } else {
+                                "اتقفلت البوصلة؛ التدوير اليدوي بتاعك رجع، " +
+                                    "ودوّر بصباعين أو دوس علامة الشمال للتصفير"
+                            },
+                        )
                     } else {
                         headingUp = true
                         toast(
@@ -2779,6 +3037,25 @@ private fun App() {
                                 "عايرها بحركة شكل 8",
                         )
                     }
+                }
+                RailItem(
+                    "3d", "3D",
+                    if (tilt3d) "وضع ثلاثي الأبعاد ✓" else "وضع ثلاثي الأبعاد",
+                    selected = tilt3d,
+                ) {
+                    tilt3d = !tilt3d
+                    DiagLog.log(context, "3d: on=$tilt3d")
+                    toast(
+                        if (tilt3d) {
+                            "وضع 3D: اللوحة والقمر بميل منظوري زي شاشات " +
+                                "العربيات، والأشكال المغلقة بقت مجسمات " +
+                                "بارتفاع تقريبي (اللوحة مفيهاش ارتفاعات " +
+                                "حقيقية). التحديد والقياس شغالين، " +
+                                "والتدوير بصباعين أو البوصلة شغال"
+                        } else {
+                            "اتقفل وضع 3D ورجعت اللوحة مسطحة"
+                        },
+                    )
                 }
                 RailItem("fit", "ملاءمة", "ملاءمة الشاشة", selected = false) {
                     drawing?.let { fitView(it, userAction = true) }
@@ -2798,6 +3075,8 @@ private fun App() {
                         .border(1.dp, Cyan, RoundedCornerShape(28.dp))
                         .clickable {
                             headingUp = false
+                            manualRot = 0.0
+                            viewPrefs.edit().putFloat("manualRot", 0f).apply()
                             val v = currentView().withRotation(
                                 0.0,
                                 canvasW.toDouble() / 2,
@@ -2820,7 +3099,24 @@ private fun App() {
                         fontSize = 20.sp,
                         modifier = Modifier.rotate(viewRot.toFloat()),
                     )
-                    Text("ش", color = Pale, fontSize = 12.sp, maxLines = 1)
+                    Text(
+                        "ش " + "%.0f".format(kotlin.math.abs(viewRot)) + "°",
+                        color = Pale, fontSize = 12.sp, maxLines = 1,
+                    )
+                }
+            }
+            if (tilt3d) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 64.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Chip(
+                        if (extrude3d) "المجسمات: شغالة" else "المجسمات: مقفولة",
+                    ) {
+                        extrude3d = !extrude3d
+                        DiagLog.log(context, "3d: extrude=$extrude3d")
+                    }
                 }
             }
             // Current mode / measure readout pill.

@@ -69,6 +69,32 @@ data class ViewTransform(
         )
     }
 
+    /**
+     * Pinch + two-finger twist together: zoom by [zoom], rotate
+     * by [twistDeg] (manual rotation, v0.4.0) and move the
+     * centroid by ([panDxPx], [panDyPx]), keeping the drawing
+     * point under the centroid pinned under the moved centroid.
+     */
+    fun transformedAt(
+        centroidX: Double,
+        centroidY: Double,
+        panDxPx: Double,
+        panDyPx: Double,
+        zoom: Double,
+        twistDeg: Double,
+    ): ViewTransform {
+        val anchor = screenToDrawing(centroidX, centroidY)
+        val newScale = (scale * zoom).coerceIn(1e-6, 1e6)
+        val newRot = normalizeRotDeg(rotationDeg + twistDeg)
+        val r = rotate(anchor.x * newScale, -anchor.y * newScale, newRot)
+        return copy(
+            scale = newScale,
+            rotationDeg = newRot,
+            ox = centroidX + panDxPx - r.x,
+            oy = centroidY + panDyPx - r.y,
+        )
+    }
+
     fun centeredOn(p: Pt, canvasW: Double, canvasH: Double): ViewTransform {
         val r = rotate(p.x * scale, -p.y * scale, rotationDeg)
         return copy(ox = canvasW / 2 - r.x, oy = canvasH / 2 - r.y)

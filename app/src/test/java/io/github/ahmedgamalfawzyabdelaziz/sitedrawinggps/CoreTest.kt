@@ -32,6 +32,13 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pickEntity
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.applyHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.extrusionCandidates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeRotDeg
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltCorners
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
@@ -1103,5 +1110,135 @@ class CoreTest {
             1,
             pickEntity(entities, null, back, 24.0 / view.scale),
         )
+    }
+
+    @Test
+    fun manualTwistRotatesAroundCentroid() {
+        // Two fingers rotate 30 degrees clockwise on screen.
+        val twist = twistDeltaDeg(
+            400.0, 800.0, 600.0, 800.0,
+            413.4, 750.0, 586.6, 850.0,
+        )
+        assertEquals(30.0, twist, 0.5)
+        // Fingers too close: noise, no rotation.
+        assertEquals(
+            0.0,
+            twistDeltaDeg(0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0),
+            0.001,
+        )
+        // Anchor invariant: drawing point under centroid stays
+        // under the (moved) centroid after zoom+twist+pan.
+        val view = ViewTransform(2.0, 100.0, 200.0, rotationDeg = 10.0)
+        val anchor = view.screenToDrawing(500.0, 900.0)
+        val v2 = view.transformedAt(500.0, 900.0, 40.0, -25.0, 1.5, twist)
+        val back = v2.drawingToScreen(anchor)
+        assertEquals(540.0, back.x, 0.001)
+        assertEquals(875.0, back.y, 0.001)
+        assertEquals(40.0, v2.rotationDeg, 0.5)
+        assertEquals(-170.0, normalizeRotDeg(190.0), 0.001)
+        assertEquals(180.0, normalizeRotDeg(-180.0), 0.001)
+    }
+
+    @Test
+    fun tiltProjectionRoundTripsAndCompressesTop() {
+        val w = 1080.0
+        val h = 2200.0
+        val m = tiltHomography(w, h, 50.0)
+        val inv = tiltInverseHomography(w, h, 50.0)
+        // Corners land on the trapezoid.
+        val corners = tiltCorners(w, h, 50.0)
+        val tl = applyHomography(m, 0.0, 0.0)
+        assertEquals(corners[0].x, tl.x, 0.01)
+        assertEquals(corners[0].y, tl.y, 0.01)
+        // Tap round-trip anywhere (pick/measure under tilt).
+        for ((x, y) in listOf(
+            100.0 to 200.0, 540.0 to 1100.0, 900.0 to 2000.0,
+            540.0 to 300.0,
+        )) {
+            val q = applyHomography(m, x, y)
+            val back = applyHomography(inv, q.x, q.y)
+            assertEquals(x, back.x, 0.01)
+            assertEquals(y, back.y, 0.01)
+        }
+        // Top edge compressed (perspective), bottom widened.
+        val topW = corners[1].x - corners[0].x
+        val botW = corners[2].x - corners[3].x
+        assertTrue(topW < w)
+        assertTrue(botW > w)
+        assertTrue(corners[0].y > 0.0)
+        // Pitch 0 is identity.
+        val id = tiltHomography(w, h, 0.0)
+        val q = applyHomography(id, 123.0, 456.0)
+        assertEquals(123.0, q.x, 0.01)
+        assertEquals(456.0, q.y, 0.01)
+    }
+
+    @Test
+    fun pickUnderTiltAndManualRotation() {
+        val entities = listOf(
+            Entity(
+                "polyline", "PLOTS",
+                listOf(
+                    Pt(0.0, 0.0), Pt(100.0, 0.0),
+                    Pt(100.0, 80.0), Pt(0.0, 80.0),
+                ),
+                closed = true,
+            ),
+        )
+        val view = ViewTransform(4.0, 300.0, 1200.0, rotationDeg = 35.0)
+        val w = 1080.0
+        val h = 2200.0
+        // Drawing point -> plane -> tilted screen -> inverse tilt
+        // -> drawing: the exact onTap path in 3D mode.
+        val plane = view.drawingToScreen(Pt(50.0, 40.0))
+        val screen = applyHomography(tiltHomography(w, h, 50.0), plane.x, plane.y)
+        val planeBack = applyHomography(
+            tiltInverseHomography(w, h, 50.0), screen.x, screen.y,
+        )
+        val back = view.screenToDrawing(planeBack.x, planeBack.y)
+        assertEquals(50.0, back.x, 0.01)
+        assertEquals(40.0, back.y, 0.01)
+        assertEquals(0, pickEntity(entities, null, back, 7.0))
+    }
+
+    @Test
+    fun extrusionCandidatesBoundedAndSane() {
+        val plot = Entity(
+            "polyline", "PLOTS",
+            listOf(
+                Pt(0.0, 0.0), Pt(40.0, 0.0),
+                Pt(40.0, 30.0), Pt(0.0, 30.0),
+            ),
+            closed = true,
+        )
+        val open = Entity(
+            "line", "ROADS", listOf(Pt(0.0, 0.0), Pt(90.0, 0.0)),
+        )
+        val frame = Entity(
+            "polyline", "BORDER",
+            listOf(
+                Pt(-500.0, -500.0), Pt(500.0, -500.0),
+                Pt(500.0, 500.0), Pt(-500.0, 500.0),
+            ),
+            closed = true,
+        )
+        val many = List(900) { i ->
+            Entity(
+                "polyline", "P",
+                listOf(
+                    Pt(i * 50.0, 0.0), Pt(i * 50.0 + 30.0, 0.0),
+                    Pt(i * 50.0 + 30.0, 20.0), Pt(i * 50.0, 20.0),
+                ),
+                closed = true,
+            )
+        }
+        val sheet = Bounds(-100.0, -100.0, 200.0, 200.0)
+        val cands = extrusionCandidates(
+            listOf(plot, open, frame), sheet,
+        )
+        assertEquals(1, cands.size)
+        assertEquals(0, cands[0].entityIndex)
+        assertTrue(cands[0].heightUnits in 1.0..60.0)
+        assertEquals(400, extrusionCandidates(many).size)
     }
 }
