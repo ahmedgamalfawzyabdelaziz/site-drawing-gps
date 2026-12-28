@@ -1775,7 +1775,12 @@ class AppSmokeTest {
                 "layers panel missing",
                 device.wait(Until.hasObject(By.text("الطبقات")), 5_000),
             )
-            device.findObject(By.text("إغلاق"))?.click()
+            // Coordinate click: node can go stale mid-recompose.
+            device.findObject(By.text("إغلاق"))?.let {
+                device.click(
+                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
+                )
+            }
             Thread.sleep(600)
             // Tools panel: touch modes + update check present.
             tapDesc("الأدوات")
@@ -1793,7 +1798,12 @@ class AppSmokeTest {
             }
             assertTrue("update check missing in tools", foundUpdate)
             shot(scenario, "all-tools.png")
-            device.findObject(By.text("إغلاق"))?.click()
+            // Coordinate click: node can go stale mid-recompose.
+            device.findObject(By.text("إغلاق"))?.let {
+                device.click(
+                    it.visibleBounds.centerX(), it.visibleBounds.centerY(),
+                )
+            }
             Thread.sleep(600)
             // Log button present in bottom strip.
             assertTrue(
