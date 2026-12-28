@@ -26,6 +26,7 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DownloadProgress
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapCoversViewport
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapMatrixValues
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.northUpRasterOffset
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.rasterExtent
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
@@ -629,6 +630,64 @@ class CoreTest {
             val y = m[3] * cu + m[4] * cv + m[5]
             assertEquals("heading=$heading x", w / 2, x, 1e-6)
             assertEquals("heading=$heading y", h / 2, y, 1e-6)
+        }
+    }
+
+    @Test
+    fun rasterWhileCompassRotatedKeepsAnchorInsideBitmap() {
+        // v0.2.8 screen recording: compass ON -> lines vanish,
+        // OFF -> return. The re-raster triggered by compass-on
+        // used the rotated view offsets for a north-up bitmap,
+        // placing entities outside it (drawn>0, blank screen).
+        // Normalised north-up offsets must put the centre anchor
+        // at the bitmap centre at every heading, and coverage
+        // must then pass with no idle re-raster loop.
+        val w = 1080.0
+        val h = 2400.0
+        val scale = 0.01
+        val centre = Pt(400_000.0, 800_000.0)
+        val base = ViewTransform(scale, 0.0, 0.0)
+            .centeredOn(centre, w, h)
+        val ext = rasterExtent(w, h, 0.55, coverRotation = true)
+        for (heading in listOf(0.0, 37.0, 90.0, 181.0, 270.0, 359.0)) {
+            val v = base.withRotation(-heading, w / 2, h / 2)
+            val off = northUpRasterOffset(v, w, h)
+            // Anchor in north-up raster layout = screen centre,
+            // inside the bitmap rect.
+            assertEquals("heading=$heading ox", base.ox, off[0], 1e-6)
+            assertEquals("heading=$heading oy", base.oy, off[1], 1e-6)
+            assertTrue(
+                "heading=$heading anchor outside bitmap",
+                w / 2 in ext[2]..(ext[2] + ext[0]) &&
+                    h / 2 in ext[3]..(ext[3] + ext[1]),
+            )
+            // Old behaviour really was broken at sideways
+            // headings: rotated offsets put the anchor's
+            // north-up position far outside the bitmap.
+            if (heading == 90.0) {
+                val qx = v.ox + centre.x * scale
+                val qy = v.oy - centre.y * scale
+                assertTrue(
+                    "old offsets unexpectedly inside bitmap",
+                    qx !in ext[2]..(ext[2] + ext[0]) ||
+                        qy !in ext[3]..(ext[3] + ext[1]),
+                )
+            }
+            // Coverage passes at the raster heading and while
+            // rotating further: no ~1/s idle re-renders.
+            var h2 = 0.0
+            while (h2 < 360.0) {
+                val v2 = base.withRotation(-h2, w / 2, h / 2)
+                assertTrue(
+                    "raster heading=$heading view heading=$h2",
+                    bitmapCoversViewport(
+                        scale, off[0], off[1],
+                        ext[2], ext[3], ext[0], ext[1],
+                        v2.scale, v2.ox, v2.oy, w, h, v2.rotationDeg,
+                    ),
+                )
+                h2 += 15.0
+            }
         }
     }
 

@@ -8,8 +8,10 @@ import android.graphics.Path
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.EntityIndex
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Lod
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapCoversViewport
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapMatrixValues
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.northUpRasterOffset
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.rasterExtent
 import kotlin.math.max
 import kotlin.math.min
@@ -131,6 +133,19 @@ fun renderVector(
     val bx = extent[2]
     val by = extent[3]
 
+    // The bitmap is rasterised NORTH-UP and rotated only by the
+    // display matrix, so raster offsets are normalised to the
+    // north-up layout of the same centre anchor. Using the
+    // compass-rotated view offsets here drew every entity
+    // outside the bitmap (drawn>0 in the log, blank on screen)
+    // until compass was turned off (v0.2.8 screen recording).
+    val rasterOff = northUpRasterOffset(
+        ViewTransform(viewScale, viewOx, viewOy, rotationDeg),
+        canvasW.toDouble(), canvasH.toDouble(),
+    )
+    val rasterOx = rasterOff[0]
+    val rasterOy = rasterOff[1]
+
     val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val s = viewScale * res
@@ -143,18 +158,18 @@ fun renderVector(
     // (v0.2.0 phone report: past a certain scale only the plot
     // number remained). Subtracting a double-precision origin
     // keeps every float small at any zoom.
-    val originX = (canvasW / 2.0 - viewOx) / viewScale
-    val originY = -(canvasH / 2.0 - viewOy) / viewScale
+    val originX = (canvasW / 2.0 - rasterOx) / viewScale
+    val originY = -(canvasH / 2.0 - rasterOy) / viewScale
     canvas.translate(
-        (res * (viewOx - bx + originX * viewScale)).toFloat(),
-        (res * (viewOy - by - originY * viewScale)).toFloat(),
+        (res * (rasterOx - bx + originX * viewScale)).toFloat(),
+        (res * (rasterOy - by - originY * viewScale)).toFloat(),
     )
     canvas.scale(s.toFloat(), (-s).toFloat())
 
     // Visible drawing region: inverse-transform the bitmap rect
-    // corners (rotated in compass mode) and take their bounds.
-    val vt = io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core
-        .ViewTransform(viewScale, viewOx, viewOy, rotationDeg)
+    // corners in the north-up raster layout and take their
+    // bounds (the diagonal extent covers every heading).
+    val vt = ViewTransform(viewScale, rasterOx, rasterOy, 0.0)
     val rectCorners = listOf(
         bx to by, bx + wantW to by, bx to by + wantH, bx + wantW to by + wantH,
     ).map { (cx, cy) -> vt.screenToDrawing(cx, cy) }
@@ -275,8 +290,8 @@ fun renderVector(
     return RenderedVector(
         bitmap = bitmap,
         scale = viewScale,
-        ox = viewOx,
-        oy = viewOy,
+        ox = rasterOx,
+        oy = rasterOy,
         bx = bx,
         by = by,
         res = res,

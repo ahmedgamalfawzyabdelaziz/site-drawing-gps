@@ -1303,6 +1303,88 @@ class AppSmokeTest {
     }
 
     @Test
+    fun rasterWhileCompassRotatedHasVisiblePixels() {
+        // v0.2.8 screen recording: compass ON -> drawing lines
+        // vanish (empty grid / satellite only), OFF -> return.
+        // The compass-on re-raster ran with rotated view offsets
+        // into a north-up bitmap, so entities landed outside it
+        // while drawn>0. Rasterise exactly like the real path
+        // (rotated offsets + rotationDeg) and assert pixels.
+        val ox0 = 400_000.0
+        val oy0 = 800_000.0
+        val entities = listOf(
+            Entity(
+                "polyline", "L",
+                listOf(
+                    Pt(ox0, oy0), Pt(ox0 + 100, oy0),
+                    Pt(ox0 + 100, oy0 + 100), Pt(ox0, oy0 + 100),
+                ),
+                closed = true,
+            ),
+            Entity(
+                "line", "L",
+                listOf(Pt(ox0, oy0), Pt(ox0 + 100, oy0 + 100)),
+            ),
+            Entity(
+                "line", "L",
+                listOf(Pt(ox0 + 100, oy0), Pt(ox0, oy0 + 100)),
+            ),
+        )
+        val drawing = DxfDrawing(
+            entities,
+            listOf(LayerInfo("L", 0xFFF2F2F7, true)),
+            Bounds(ox0, oy0, ox0 + 100, oy0 + 100),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val w = 1080f
+        val h = 2400f
+        val scale = 8.0
+        val base = ViewTransform(scale, 0.0, 0.0)
+            .centeredOn(Pt(ox0 + 50, oy0 + 50), w.toDouble(), h.toDouble())
+        for (heading in listOf(37.0, 90.0, 181.0, 270.0, 359.0)) {
+            val v = base.withRotation(-heading, w / 2.0, h / 2.0)
+            val r = renderVector(
+                index, BooleanArray(1) { true }, "synthetic-compass-rot",
+                0, 1f, scale, v.ox, v.oy, w, h,
+                rotationDeg = v.rotationDeg, marginFrac = 0.55,
+                coverRotation = true,
+            )!!
+            assertTrue("heading=$heading drew nothing", r.drawn >= 1)
+            var bright = 0
+            val bmp = r.bitmap
+            var y = 0
+            while (y < bmp.height) {
+                var x = 0
+                while (x < bmp.width) {
+                    if (android.graphics.Color.alpha(
+                            bmp.getPixel(x, y),
+                        ) > 0
+                    ) bright++
+                    x += 2
+                }
+                y += 2
+            }
+            assertTrue(
+                "heading=$heading bitmap blank (bright=$bright)",
+                bright > 100,
+            )
+            // Display matrix keeps centre pinned and coverage
+            // passes, so no idle re-raster loop while rotating.
+            assertTrue(
+                "heading=$heading not covered",
+                r.covers(v.scale, v.ox, v.oy, w, h, v.rotationDeg),
+            )
+            val cu = (w / 2 - r.bx) * r.res
+            val cv = (h / 2 - r.by) * r.res
+            val pts = floatArrayOf(cu.toFloat(), cv.toFloat())
+            r.matrix(v.scale, v.ox, v.oy, v.rotationDeg).mapPoints(pts)
+            assertEquals(w / 2.0, pts[0].toDouble(), 1.0)
+            assertEquals(h / 2.0, pts[1].toDouble(), 1.0)
+        }
+    }
+
+    @Test
     fun drawingNeverPaintsOverHeader() {
         // v0.2.0 phone report: drawing/satellite lines spilled
         // over the top bar and warning banner, worst rotated or

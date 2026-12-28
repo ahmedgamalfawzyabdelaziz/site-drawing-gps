@@ -146,6 +146,29 @@ fun rasterExtent(
 }
 
 /**
+ * North-up raster offsets for a (possibly compass-rotated) view.
+ * The bitmap is always rasterised north-up and rotated only by
+ * the display matrix, so the raster offsets must place the
+ * drawing point under the screen centre at the bitmap centre in
+ * NORTH-UP layout. Passing the rotated view offsets straight to
+ * the rasteriser placed every entity outside the bitmap at most
+ * headings: the render log counted drawn entities, coverage
+ * passed, yet the lines vanished until compass was turned off
+ * and a north-up re-raster happened (v0.2.8 screen recording).
+ */
+fun northUpRasterOffset(
+    view: ViewTransform,
+    canvasW: Double,
+    canvasH: Double,
+): DoubleArray {
+    val anchor = view.screenToDrawing(canvasW / 2, canvasH / 2)
+    return doubleArrayOf(
+        canvasW / 2 - anchor.x * view.scale,
+        canvasH / 2 + anchor.y * view.scale,
+    )
+}
+
+/**
  * True while a bitmap rasterised north-up at ([rasterScale],
  * [rasterOx], [rasterOy]) with top-left ([bx], [by]) and size
  * ([bmpW], [bmpH]) screen px still covers the whole viewport at
