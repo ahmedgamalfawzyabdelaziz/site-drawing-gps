@@ -1,7 +1,6 @@
 package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps
 
 import android.content.Intent
-import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1594,43 +1593,46 @@ class AppSmokeTest {
                     )
                 }
                 shot(scenario, "ar-install-permission-denied.png")
-                // Grant, then foreground return must continue to
-                // the system installer with the pending APK.
-                scenario.moveToState(Lifecycle.State.CREATED)
+                // Grant while backgrounded, then foreground
+                // return must continue to the system installer
+                // with the pending APK. Evidence is the log
+                // outcome codes (the dummy APK only reaches the
+                // installer's parse-error dialog, and driving
+                // that dialog crashed the instrumentation
+                // process on this image).
+                device.pressHome()
+                Thread.sleep(1_000)
                 setInstallAppOp("allow")
                 assertTrue(
                     "appop allow did not grant install permission",
                     canInstallUpdates(context),
                 )
-                scenario.moveToState(Lifecycle.State.RESUMED)
-                var installerForeground = false
-                val deadline2 = System.currentTimeMillis() + 15_000
-                while (
-                    System.currentTimeMillis() < deadline2 &&
-                    !installerForeground
-                ) {
-                    val fg = device.currentPackageName ?: ""
-                    installerForeground =
-                        fg.contains("packageinstaller") ||
-                            fg.contains("installer")
-                    if (!installerForeground) Thread.sleep(500)
-                }
-                val log = File(context.filesDir, "diagnostics.txt")
-                    .takeIf { it.exists() }?.readText() ?: ""
-                assertTrue(
-                    "installer not reached after grant " +
-                        "(foreground=${device.currentPackageName})",
-                    installerForeground,
+                device.executeShellCommand(
+                    "am start --activity-reorder-to-front " +
+                        "-n $pkg/.MainActivity",
                 )
+                var log = ""
+                val deadline2 = System.currentTimeMillis() + 20_000
+                while (System.currentTimeMillis() < deadline2) {
+                    log = File(context.filesDir, "diagnostics.txt")
+                        .takeIf { it.exists() }?.readText() ?: ""
+                    if (log.contains("permission-granted-continue") &&
+                        log.contains("installer-opened")
+                    ) {
+                        break
+                    }
+                    Thread.sleep(500)
+                }
                 assertTrue(
-                    "granted-continue not logged",
+                    "granted-continue not logged after return; " +
+                        "foreground=${device.currentPackageName}",
                     log.contains("permission-granted-continue"),
                 )
                 assertTrue(
-                    "installer-opened not logged",
+                    "installer-opened not logged after grant; " +
+                        "foreground=${device.currentPackageName}",
                     log.contains("installer-opened"),
                 )
-                device.pressBack()
             }
         } finally {
             setInstallAppOp("default")
