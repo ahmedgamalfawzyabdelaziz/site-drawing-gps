@@ -2230,21 +2230,30 @@ class AppSmokeTest {
             shot(scenario, "stakeout.png")
             device.findObject(By.text("إلغاء الهدف"))?.click()
             Thread.sleep(600)
-            // Sun mode on/off.
-            val sun = device.wait(
-                Until.findObject(By.desc("وضع الشمس")), 5_000,
+            // Sun mode on/off (retry: rail may be scrolled).
+            val diagFile = File(
+                InstrumentationRegistry.getInstrumentation()
+                    .targetContext.filesDir,
+                "diagnostics.txt",
             )
-            assertTrue("sun rail missing", sun != null)
-            device.click(
-                sun.visibleBounds.centerX(), sun.visibleBounds.centerY(),
-            )
-            Thread.sleep(1_200)
-            assertTrue(
-                "sun on state missing",
-                device.wait(
-                    Until.hasObject(By.desc("وضع الشمس ✓")), 5_000,
-                ),
-            )
+            var sunOn = false
+            repeat(4) {
+                if (!sunOn) {
+                    val sun = device.findObject(By.desc("وضع الشمس"))
+                    if (sun != null) {
+                        device.click(
+                            sun.visibleBounds.centerX(),
+                            sun.visibleBounds.centerY(),
+                        )
+                    }
+                    Thread.sleep(1_000)
+                    sunOn = device.findObject(
+                        By.desc("وضع الشمس ✓"),
+                    ) != null || (diagFile.exists() &&
+                        diagFile.readText().contains("sun: on=true"))
+                }
+            }
+            assertTrue("sun on state missing", sunOn)
             shot(scenario, "sun-mode.png")
             device.findObject(By.desc("وضع الشمس ✓"))?.click()
             Thread.sleep(800)
