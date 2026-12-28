@@ -134,6 +134,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pickEntity
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
 import java.io.File
 import java.util.Locale
 import java.net.HttpURLConnection
@@ -170,6 +172,7 @@ private val Teal = Color(0xFF0E7C8C)
 
 private enum class Mode(val label: String) {
     INSPECT("إحداثيات"),
+    PICK("تحديد عنصر"),
     DISTANCE("قياس مسافة"),
     AREA("قياس مساحة"),
     EXTRACT("استخراج نقطة"),
@@ -355,6 +358,12 @@ private fun RailIcon(kind: String, color: Color, modifier: Modifier) {
                     line(0.5f, y + 0.16f, 0.05f, y); line(0.05f, y, 0.5f, y - 0.16f)
                 }
             }
+            "pick" -> {
+                line(0.10f, 0.10f, 0.62f, 0.10f); line(0.62f, 0.10f, 0.62f, 0.62f)
+                line(0.62f, 0.62f, 0.10f, 0.62f); line(0.10f, 0.62f, 0.10f, 0.10f)
+                line(0.48f, 0.48f, 0.92f, 0.92f); line(0.48f, 0.48f, 0.50f, 0.82f)
+                line(0.48f, 0.48f, 0.82f, 0.50f)
+            }
             "ruler" -> {
                 line(0.12f, 0.88f, 0.88f, 0.12f)
                 line(0.30f, 0.62f, 0.42f, 0.74f); line(0.48f, 0.44f, 0.60f, 0.56f)
@@ -483,6 +492,11 @@ private fun App() {
     var snapOn by remember { mutableStateOf(true) }
     val measurePts = remember { mutableStateListOf<Pt>() }
     var inspectPt by remember { mutableStateOf<Pt?>(null) }
+    // Element pick (v0.3.0): index into the parsed entity list,
+    // and per-drawing hidden-element indices persisted in the
+    // drawing state file. Hiding never touches the user's file.
+    var pickedIndex by remember { mutableStateOf<Int?>(null) }
+    val hiddenEntities = remember { mutableStateListOf<Int>() }
     val extracted = remember { mutableStateListOf<ExtractedPoint>() }
     val checkpoints = remember { mutableStateListOf<Checkpoint>() }
     var checkpointLabel by remember { mutableStateOf("") }
@@ -1109,6 +1123,10 @@ private fun App() {
                 )
             }
             root.put(
+                "hiddenEntities",
+                JSONArray().apply { hiddenEntities.forEach { put(it) } },
+            )
+            root.put(
                 "extracted",
                 JSONArray().apply {
                     extracted.forEach {
@@ -1142,6 +1160,8 @@ private fun App() {
         calibrationNote = "لا معايرة بعد"
         extracted.clear()
         checkpoints.clear()
+        hiddenEntities.clear()
+        pickedIndex = null
         try {
             val file = storageFile(d)
             if (!file.exists()) return
@@ -1159,6 +1179,12 @@ private fun App() {
                     )
                     calibrationNote = c.optString("note", "معايرة محفوظة")
                 }
+            }
+            root.optJSONArray("hiddenEntities")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    hiddenEntities.add(arr.optInt(i, -1))
+                }
+                hiddenEntities.removeAll { it < 0 }
             }
             root.optJSONArray("extracted")?.let { arr ->
                 for (i in 0 until arr.length()) {
@@ -1749,7 +1775,7 @@ private fun App() {
     // compass was turned off (phone report 2026-12-28).
     val layerKey = layerVisible.entries.fold(17) { acc, e ->
         acc * 31 + e.key.hashCode() + if (e.value) 1 else 0
-    }
+    } * 31 + hiddenEntities.fold(7) { acc, i -> acc * 31 + i }
     val effectiveAlpha = if (satelliteOn) drawingAlpha else 1f
     LaunchedEffect(drawing, layerKey, effectiveAlpha) {
         val d = drawing
@@ -1835,6 +1861,7 @@ private fun App() {
                 val result = kotlinx.coroutines.withContext(renderDispatcher) {
                     renderVector(
                         index, visibleLayer, d.fingerprint, layerKey,
+                        hiddenEntities.toSet(),
                         effectiveAlpha, snapScale, snapOx, snapOy,
                         snapW, snapH,
                         isCurrent = { gen == renderGen[0] },
@@ -1953,11 +1980,55 @@ private fun App() {
         return Measure.snap(visible, p, threshold) ?: p
     }
 
+    /**
+     * AutoCAD-style identify: nearest visible entity to the tap
+     * (screen-sized tolerance, rotation/zoom already folded into
+     * [raw] by the view transform). A miss always says so.
+     */
+    fun pickAt(raw: Pt) {
+        val d = drawing
+        val vector = d?.vector
+        if (d == null || vector == null) {
+            toast("التحديد بيشتغل على لوحات DWG/DXF؛ افتح لوحة الأول")
+            return
+        }
+        val tolerance = 28.0 / viewScale
+        val index = vectorIndex?.takeIf { vectorIndexFp == d.fingerprint }
+        // Candidates: index query around the tap, widened so a
+        // containing square whose bbox covers the tap is included.
+        val candidates = index?.query(
+            Bounds(
+                raw.x - tolerance, raw.y - tolerance,
+                raw.x + tolerance, raw.y + tolerance,
+            ),
+        )
+        val hidden = hiddenEntities.toSet()
+        val hit = pickEntity(vector.entities, candidates, raw, tolerance) { i ->
+            i !in hidden &&
+                layerVisible[vector.entities[i].layer] != false
+        }
+        pickedIndex = hit
+        if (hit == null) {
+            toast("مفيش عنصر قريب من دوسة دي؛ كبّر وقرّب من الخط أو المربع ودوس عليه")
+            DiagLog.log(context, "pick: miss")
+        } else {
+            DiagLog.log(
+                context,
+                "pick: hit type=${vector.entities[hit].type}",
+            )
+        }
+    }
+
     fun onTap(offset: Offset) {
         val raw = screenToDrawing(offset)
+        if (mode == Mode.PICK) {
+            pickAt(raw)
+            return
+        }
         val p = snapped(raw)
         when (mode) {
             Mode.INSPECT -> inspectPt = p
+            Mode.PICK -> Unit // handled above, no snapping
             Mode.DISTANCE, Mode.AREA -> measurePts.add(p)
             Mode.EXTRACT -> {
                 extracted.add(ExtractedPoint("P${extracted.size + 1}", p))
@@ -2400,6 +2471,27 @@ private fun App() {
                     }
                 }
 
+                // Picked element highlight (above drawing/satellite).
+                val picked = pickedIndex?.let { idx ->
+                    d.vector?.entities?.getOrNull(idx)
+                        ?.takeIf { idx !in hiddenEntities }
+                }
+                if (picked != null && picked.points.isNotEmpty()) {
+                    if (picked.type == "text" || picked.type == "point") {
+                        val c = sp(picked.points[0].x, picked.points[0].y)
+                        drawCircle(Amber, 22f, c, style = Stroke(width = 4f))
+                        drawCircle(Amber, 5f, c)
+                    } else {
+                        val path = Path()
+                        picked.points.forEachIndexed { idx, pt ->
+                            val q = sp(pt.x, pt.y)
+                            if (idx == 0) path.moveTo(q.x, q.y)
+                            else path.lineTo(q.x, q.y)
+                        }
+                        if (picked.closed) path.close()
+                        drawPath(path, Amber, style = Stroke(width = 5f))
+                    }
+                }
                 // Measure polyline
                 if (measurePts.size >= 2) {
                     val path = Path()
@@ -2632,6 +2724,20 @@ private fun App() {
                     if (showLayers) showTools = false
                 }
                 RailItem(
+                    "pick", "تحديد", "تحديد عنصر",
+                    selected = mode == Mode.PICK,
+                ) {
+                    if (mode == Mode.PICK) {
+                        mode = Mode.INSPECT
+                        pickedIndex = null
+                        toast("اتقفل وضع تحديد عنصر")
+                    } else {
+                        mode = Mode.PICK
+                        measurePts.clear()
+                        toast("وضع تحديد عنصر: دوس على أي خط أو مربع أو نص في اللوحة")
+                    }
+                }
+                RailItem(
                     "ruler", "قياس", "قياس",
                     selected = mode == Mode.DISTANCE || mode == Mode.AREA,
                 ) {
@@ -2750,6 +2856,99 @@ private fun App() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(pillText, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
+            }
+            // Picked element card: layer/type + hide actions.
+            val pickedEntity = pickedIndex?.let { idx ->
+                drawing?.vector?.entities?.getOrNull(idx)
+            }
+            if (pickedEntity != null && pickedIndex != null) {
+                val idx = pickedIndex!!
+                val isHidden = idx in hiddenEntities
+                val layerShown = layerVisible[pickedEntity.layer] != false
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(start = 10.dp, end = 86.dp, bottom = 64.dp)
+                        .fillMaxWidth()
+                        .background(NavyPanelSolid, RoundedCornerShape(16.dp))
+                        .border(1.dp, Amber, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "العنصر المحدد: ${entityTypeArabic(pickedEntity)}",
+                        fontWeight = FontWeight.Bold, fontSize = 16.sp,
+                    )
+                    Text(
+                        "الطبقة (Layer): ${pickedEntity.layer} — " +
+                            if (layerShown) "ظاهرة" else "مخفية",
+                        fontSize = 14.sp, color = Pale,
+                    )
+                    if (pickedEntity.type == "text" &&
+                        !pickedEntity.text.isNullOrBlank()
+                    ) {
+                        Text(
+                            "النص: ${pickedEntity.text}",
+                            fontSize = 14.sp, color = Muted, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (isHidden) {
+                        Text(
+                            "العنصر ده محذوف من العرض دلوقتي.",
+                            fontSize = 13.sp, color = Amber,
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip(
+                            if (layerShown) "إخفاء الطبقة" else "إظهار الطبقة",
+                        ) {
+                            layerVisible[pickedEntity.layer] = !layerShown
+                            toast(
+                                if (layerShown) {
+                                    "اتخفت طبقة ${pickedEntity.layer}؛ ترجعها من «طبقات»"
+                                } else {
+                                    "ظهرت طبقة ${pickedEntity.layer}"
+                                },
+                            )
+                            DiagLog.log(
+                                context,
+                                "pick: layer visible=${!layerShown}",
+                            )
+                        }
+                        if (isHidden) {
+                            Chip("استرجاع العنصر") {
+                                hiddenEntities.remove(idx)
+                                saveState()
+                                toast("رجع العنصر للعرض")
+                                DiagLog.log(context, "pick: restore-one")
+                            }
+                        } else {
+                            Chip("حذف العنصر من العرض") {
+                                hiddenEntities.add(idx)
+                                saveState()
+                                toast("اتحذف العنصر من العرض؛ ملفك الأصلي ما اتعدلش")
+                                DiagLog.log(context, "pick: hide-element")
+                            }
+                        }
+                        if (hiddenEntities.isNotEmpty()) {
+                            Chip("إظهار الكل (${hiddenEntities.size})") {
+                                hiddenEntities.clear()
+                                saveState()
+                                toast("رجعت كل العناصر المحذوفة من العرض")
+                                DiagLog.log(context, "pick: restore-all")
+                            }
+                        }
+                        Chip("إغلاق") { pickedIndex = null }
+                    }
+                    Text(
+                        "الحذف من العرض بس ومحفوظ للوحة دي؛ " +
+                            "ملفك الأصلي ما بيتعدلش أبدًا.",
+                        fontSize = 12.sp, color = Muted,
+                    )
                 }
             }
             // Progress only for the first raster of a drawing:
@@ -2897,6 +3096,14 @@ private fun App() {
                                     onClick = { layerLimit += 200 },
                                     modifier = Modifier.height(48.dp),
                                 ) { Text("اعرض المزيد من الطبقات") }
+                            }
+                        }
+                        if (hiddenEntities.isNotEmpty()) {
+                            Chip("إظهار العناصر المحذوفة (${hiddenEntities.size})") {
+                                hiddenEntities.clear()
+                                saveState()
+                                toast("رجعت كل العناصر المحذوفة من العرض")
+                                DiagLog.log(context, "pick: restore-all")
                             }
                         }
                         Text(

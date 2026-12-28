@@ -99,6 +99,7 @@ fun renderVector(
     visibleLayer: BooleanArray,
     fingerprint: String,
     layerKey: Int,
+    hiddenEntities: Set<Int> = emptySet(),
     alpha: Float,
     viewScale: Double,
     viewOx: Double,
@@ -196,6 +197,7 @@ fun renderVector(
             bitmap.recycle()
             return null
         }
+        if (i in hiddenEntities) continue
         val li = index.layerIndex[i]
         if (li >= 0 && li < visibleLayer.size && !visibleLayer[li]) continue
         val e = index.entities[i]

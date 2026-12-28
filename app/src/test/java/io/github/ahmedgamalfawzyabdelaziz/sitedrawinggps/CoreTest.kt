@@ -28,6 +28,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapCoversViewpo
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapMatrixValues
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.northUpRasterOffset
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.rasterExtent
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pickEntity
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
@@ -1045,5 +1047,61 @@ class CoreTest {
         assertTrue(colored.colorArgb != 0L)
         assertEquals("ممر بعرض 8 م", DxfParser.decodeArabicShx("llv fuvQ 8 L"))
         assertEquals("12.45", DxfParser.decodeArabicShx("12.45"))
+    }
+
+    @Test
+    fun pickNearestLineRectTextAndMiss() {
+        val entities = listOf(
+            Entity("line", "ROADS", listOf(Pt(0.0, 0.0), Pt(100.0, 0.0))),
+            Entity(
+                "polyline", "PLOTS",
+                listOf(Pt(10.0, 10.0), Pt(30.0, 10.0), Pt(30.0, 30.0), Pt(10.0, 30.0)),
+                closed = true,
+            ),
+            Entity(
+                "text", "NOTES", listOf(Pt(50.0, 50.0)),
+                text = "قطعة 5", height = 4.0,
+            ),
+            Entity(
+                "circle", "MARKER",
+                listOf(Pt(80.0, 80.0), Pt(90.0, 80.0), Pt(80.0, 90.0)),
+                closed = true, center = Pt(80.0, 80.0), radius = 10.0,
+            ),
+        )
+        // Near the line.
+        assertEquals(0, pickEntity(entities, null, Pt(50.0, 1.0), 3.0))
+        // Inside the square picks the square (user: أي مربع).
+        assertEquals(1, pickEntity(entities, null, Pt(20.0, 20.0), 3.0))
+        // On the square edge beats the containing fallback.
+        assertEquals(1, pickEntity(entities, null, Pt(10.5, 20.0), 3.0))
+        // On the text box.
+        assertEquals(2, pickEntity(entities, null, Pt(55.0, 52.0), 3.0))
+        // Empty space: miss, never a far entity.
+        assertEquals(null, pickEntity(entities, null, Pt(200.0, 200.0), 3.0))
+        // Hidden layer / hidden element excluded via eligible.
+        assertEquals(
+            null,
+            pickEntity(entities, null, Pt(50.0, 1.0), 3.0) { it != 0 },
+        )
+        assertEquals("مضلع مغلق", entityTypeArabic(entities[1]))
+        assertEquals("نص", entityTypeArabic(entities[2]))
+    }
+
+    @Test
+    fun pickUnderCompassRotationAndDeepZoom() {
+        val entities = listOf(
+            Entity("line", "A", listOf(Pt(0.0, 0.0), Pt(100.0, 0.0))),
+            Entity("line", "B", listOf(Pt(0.0, 50.0), Pt(100.0, 50.0))),
+        )
+        // Heading-up rotated view at deep zoom: screen tap on the
+        // second line converts back and picks it, tolerance in
+        // drawing units shrinks with scale.
+        val view = ViewTransform(20.0, 400.0, 800.0, rotationDeg = -137.0)
+        val screen = view.drawingToScreen(Pt(40.0, 50.0))
+        val back = view.screenToDrawing(screen.x, screen.y)
+        assertEquals(
+            1,
+            pickEntity(entities, null, back, 24.0 / view.scale),
+        )
     }
 }

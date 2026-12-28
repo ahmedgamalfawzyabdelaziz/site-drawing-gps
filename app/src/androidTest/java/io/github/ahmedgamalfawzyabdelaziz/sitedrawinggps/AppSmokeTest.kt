@@ -1934,4 +1934,85 @@ class AppSmokeTest {
             )
         }
     }
+
+    @Test
+    fun pickElementCardHideDeleteRestore() {
+        // v0.3.0 identify: tap an element, card shows layer/type,
+        // hide layer, delete element from view, restore all.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use {
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            fun safeTapText(text: String): Boolean {
+                repeat(4) {
+                    try {
+                        val obj = device.findObject(By.text(text))
+                            ?: return false
+                        val b = obj.visibleBounds
+                        device.click(b.centerX(), b.centerY())
+                        Thread.sleep(700)
+                        return true
+                    } catch (_: androidx.test.uiautomator.StaleObjectException) {
+                        Thread.sleep(400)
+                    }
+                }
+                return false
+            }
+            val rail = device.wait(
+                Until.findObject(By.desc("تحديد عنصر")), 5_000,
+            )
+            assertTrue("pick rail item missing", rail != null)
+            device.click(
+                rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
+            )
+            Thread.sleep(800)
+            // Tap a grid over the fitted sample until an element
+            // is picked (plots/roads/text cover most of it).
+            val w = device.displayWidth
+            val h = device.displayHeight
+            var picked = false
+            outer@ for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f)) {
+                for (fx in listOf(0.55f, 0.45f, 0.65f, 0.35f, 0.75f)) {
+                    device.click((w * fx).toInt(), (h * fy).toInt())
+                    Thread.sleep(500)
+                    if (device.findObject(
+                            By.textContains("العنصر المحدد"),
+                        ) != null
+                    ) {
+                        picked = true
+                        break@outer
+                    }
+                }
+            }
+            assertTrue("no element picked on sample", picked)
+            assertTrue(
+                "layer line missing on pick card",
+                device.findObject(By.textContains("الطبقة (Layer)")) != null,
+            )
+            // Delete from view, then restore via card.
+            assertTrue(
+                "delete chip missing",
+                safeTapText("حذف العنصر من العرض"),
+            )
+            assertTrue(
+                "restore chip missing after delete",
+                device.wait(
+                    Until.hasObject(By.text("استرجاع العنصر")), 5_000,
+                ),
+            )
+            assertTrue(safeTapText("استرجاع العنصر"))
+            // Hide its layer, then show it again from the card.
+            assertTrue(safeTapText("إخفاء الطبقة"))
+            assertTrue(
+                "show-layer chip missing",
+                device.wait(
+                    Until.hasObject(By.text("إظهار الطبقة")), 5_000,
+                ),
+            )
+            assertTrue(safeTapText("إظهار الطبقة"))
+            assertTrue(safeTapText("إغلاق"))
+        }
+    }
 }
