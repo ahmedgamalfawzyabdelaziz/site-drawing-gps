@@ -1655,10 +1655,7 @@ class AppSmokeTest {
             fun tapDesc(desc: String) {
                 val obj = device.wait(Until.findObject(By.desc(desc)), 5_000)
                 assertTrue("rail item missing: $desc", obj != null)
-                device.click(
-                    obj.visibleBounds.centerX(),
-                    obj.visibleBounds.centerY(),
-                )
+                obj.click()
                 Thread.sleep(700)
             }
             // Satellite on/off (description gains a check mark).
@@ -1667,10 +1664,7 @@ class AppSmokeTest {
                 Until.findObject(By.desc("قمر صناعي ✓")), 5_000,
             )
             assertTrue("satellite did not toggle on", satOn != null)
-            device.click(
-                satOn.visibleBounds.centerX(),
-                satOn.visibleBounds.centerY(),
-            )
+            satOn.click()
             Thread.sleep(700)
             // Measure on/off.
             tapDesc("قياس")
