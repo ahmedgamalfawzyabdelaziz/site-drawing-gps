@@ -1,5 +1,7 @@
 package io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps
 
+import android.content.Intent
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -1437,6 +1439,156 @@ class AppSmokeTest {
                     device.findObject(By.textContains("شفافية اللوحة")) != null ||
                     hierarchy.contains("شفافية اللوحة"),
             )
+        }
+    }
+
+    @Test
+    fun installPermissionGateDeniedThenGranted() {
+        // v0.2.3 install path itself: with the unknown-sources
+        // allowance denied, a verified pending APK must show
+        // the plain explanation + «اسمح بالتثبيت» routing to
+        // system settings, and returning still denied must say
+        // so; once granted (appops), returning must continue
+        // to the system installer with the pending APK.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        val context =
+            InstrumentationRegistry.getInstrumentation().targetContext
+        val pkg = context.packageName
+        device.executeShellCommand(
+            "cmd locale set-app-locales $pkg --locales ar-EG",
+        )
+        // Manifest must declare the install permission.
+        val requested = context.packageManager
+            .getPackageInfo(pkg, android.content.pm.PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.toList() ?: emptyList()
+        assertTrue(
+            "REQUEST_INSTALL_PACKAGES not declared: $requested",
+            requested.contains(
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+            ),
+        )
+        // Intent builders are well-formed (AG-Guard pattern).
+        val unknown = unknownSourcesIntent(context)
+        assertEquals(
+            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            unknown.action,
+        )
+        assertEquals("package:$pkg", unknown.data.toString())
+        val dir = File(context.cacheDir, "update").apply { mkdirs() }
+        val probe = File(dir, "probe.apk").apply {
+            writeBytes(byteArrayOf(0))
+        }
+        val install = installerIntent(context, probe)
+        assertEquals(Intent.ACTION_VIEW, install.action)
+        assertEquals(
+            "application/vnd.android.package-archive", install.type,
+        )
+        assertTrue(
+            "installer uri missing", install.data != null,
+        )
+        assertTrue(
+            install.flags and
+                Intent.FLAG_GRANT_READ_URI_PERMISSION != 0,
+        )
+        assertTrue(
+            "no system installer resolves",
+            context.packageManager.resolveActivity(install, 0) != null,
+        )
+
+        fun setInstallAppOp(mode: String) {
+            device.executeShellCommand(
+                "appops set --uid $pkg REQUEST_INSTALL_PACKAGES $mode",
+            )
+            Thread.sleep(500)
+        }
+        try {
+            setInstallAppOp("ignore")
+            assertTrue(
+                "appop ignore did not deny install permission",
+                !canInstallUpdates(context),
+            )
+            val intent = Intent(context, MainActivity::class.java)
+                .putExtra("debug_install_gate", true)
+            ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+                assertTrue(
+                    device.wait(
+                        Until.hasObject(By.textContains("اسمح بالتثبيت")),
+                        10_000,
+                    ),
+                )
+                assertTrue(
+                    "permission explanation missing",
+                    device.findObject(
+                        By.textContains("سماح مرة واحدة"),
+                    ) != null,
+                )
+                shot(scenario, "ar-install-permission-needed.png")
+                // Route to system settings.
+                device.findObject(By.text("اسمح بالتثبيت"))?.click()
+                var leftApp = false
+                val deadline = System.currentTimeMillis() + 10_000
+                while (System.currentTimeMillis() < deadline && !leftApp) {
+                    leftApp = device.currentPackageName != pkg
+                    if (!leftApp) Thread.sleep(500)
+                }
+                assertTrue(
+                    "allow button did not open system settings " +
+                        "(foreground=${device.currentPackageName})",
+                    leftApp,
+                )
+                device.pressBack()
+                assertTrue(
+                    "still-denied state not shown after return",
+                    device.wait(
+                        Until.hasObject(
+                            By.textContains("لسه السماح مش مفعّل"),
+                        ),
+                        10_000,
+                    ),
+                )
+                shot(scenario, "ar-install-permission-denied.png")
+                // Grant, then foreground return must continue to
+                // the system installer with the pending APK.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                setInstallAppOp("allow")
+                assertTrue(
+                    "appop allow did not grant install permission",
+                    canInstallUpdates(context),
+                )
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                var installerForeground = false
+                val deadline2 = System.currentTimeMillis() + 15_000
+                while (
+                    System.currentTimeMillis() < deadline2 &&
+                    !installerForeground
+                ) {
+                    val fg = device.currentPackageName ?: ""
+                    installerForeground =
+                        fg.contains("packageinstaller") ||
+                            fg.contains("installer")
+                    if (!installerForeground) Thread.sleep(500)
+                }
+                val log = File(context.filesDir, "diagnostics.txt")
+                    .takeIf { it.exists() }?.readText() ?: ""
+                assertTrue(
+                    "installer not reached after grant " +
+                        "(foreground=${device.currentPackageName})",
+                    installerForeground,
+                )
+                assertTrue(
+                    "granted-continue not logged",
+                    log.contains("permission-granted-continue"),
+                )
+                assertTrue(
+                    "installer-opened not logged",
+                    log.contains("installer-opened"),
+                )
+                device.pressBack()
+            }
+        } finally {
+            setInstallAppOp("default")
         }
     }
 }

@@ -16,49 +16,6 @@
 
 </div>
 
-## For developers
-
-A single-module Android app, Arabic RTL first, with no map library
-and no dependency-injection framework. Everything runs on-device:
-drawing parsing, conversion, rendering, calibration, and location.
-The network is optional and used only for satellite imagery and the
-update check.
-
-| Component | Details |
-|---|---|
-| Language & UI | Kotlin 2.0 + Jetpack Compose (Material 3), Arabic RTL first |
-| Platform | Android 8.0+ (API 26), target API 35, compile SDK 35, JDK 17 |
-| Drawing input | Custom DXF parser (layers/blocks/text/bulge arcs); DWG via the LibreDWG engine (WebAssembly bundled in the APK, runs locally with no network); PDF first page; PNG/JPG/WebP images |
-| Coordinates | 3-point affine calibration, or tying to the Egyptian Red Belt grid EPSG:22992 with the official datum shift (Egypt 1907 ↔ WGS 84), verified against PROJ |
-| Location | Platform `LocationManager`, no Play Services; live point + accuracy circle + tracking |
-| Rendering | Canvas with touch pan/zoom, viewport culling and level-of-detail, measuring with corner/centre snapping |
-| Satellite | Optional Esri World Imagery tiles; on-device cache of viewed imagery only (up to 200 MB) |
-| Updates | GitHub Releases check on open, mandatory SHA-256 + signing-certificate verification, no embedded token |
-| Tests | Unit tests twice + an Android 16 emulator gate (UI, gestures, injected GPS, compass, satellite) before any release |
-
-### Build & test
-
-Requires JDK 17 and Android SDK 35. The first build downloads the
-pinned LibreDWG engine and verifies its SHA-256 before bundling it.
-
-```bash
-./gradlew assembleDebug          # debug APK
-./gradlew testDebugUnitTest      # unit tests
-./gradlew connectedDebugAndroidTest   # emulator gate (Android 16)
-./gradlew assembleRelease        # signed only with your own keystore env vars
-```
-
-Architecture notes: [docs/architecture.md](docs/architecture.md)
-(Arabic). Library and license evaluation:
-[docs/libraries.md](docs/libraries.md) (Arabic). Per-release notes:
-[docs/releases](docs/releases).
-
-### Contributing
-
-Contributions are welcome: small, focused changes, with a test for
-non-trivial logic. Never commit real drawings, coordinates, signing
-keys, or screenshots with real project data — synthetic samples only.
-
 ## Screenshots
 
 Real app screens on an emulator with a synthetic sample drawing —
@@ -91,7 +48,7 @@ itself, with an accuracy circle, moving as you walk.
    store asks once to allow installs from your browser or file
    manager.
 2. Every release ships a `.sha256` file to verify the download.
-3. From v0.2.2 onward, the app checks for updates on open/resume and shows
+3. From v0.2.3 onward, the app checks for updates on open/resume and shows
    an in-app banner when a newer version exists, verifying SHA-256
    and the signing certificate before installing. Installing over
    the old version preserves calibration and settings.
@@ -154,6 +111,49 @@ choice, is satellite imagery (the provider sees the approximate
 area requested) and the GitHub update check. An independent
 project, not affiliated with or endorsed by any mapping or CAD
 company.
+
+## For developers
+
+A single-module Android app, Arabic RTL first, with no map library
+and no dependency-injection framework. Everything runs on-device:
+drawing parsing, conversion, rendering, calibration, and location.
+The network is optional and used only for satellite imagery and the
+update check.
+
+| Component | Details |
+|---|---|
+| Language & UI | Kotlin 2.0 + Jetpack Compose (Material 3), Arabic RTL first |
+| Platform | Android 8.0+ (API 26), target API 35, compile SDK 35, JDK 17 |
+| Drawing input | Custom DXF parser (layers/blocks/text/bulge arcs); DWG via the LibreDWG engine (WebAssembly bundled in the APK, runs locally with no network); PDF first page; PNG/JPG/WebP images |
+| Coordinates | 3-point affine calibration, or tying to the Egyptian Red Belt grid EPSG:22992 with the official datum shift (Egypt 1907 ↔ WGS 84), verified against PROJ |
+| Location | Platform `LocationManager`, no Play Services; live point + accuracy circle + tracking |
+| Rendering | Canvas with touch pan/zoom, viewport culling and level-of-detail, measuring with corner/centre snapping |
+| Satellite | Optional Esri World Imagery tiles; on-device cache of viewed imagery only (up to 200 MB) |
+| Updates | GitHub Releases check on open, mandatory SHA-256 + signing-certificate verification, no embedded token |
+| Tests | Unit tests twice + an Android 16 emulator gate (UI, gestures, injected GPS, compass, satellite) before any release |
+
+### Build & test
+
+Requires JDK 17 and Android SDK 35. The first build downloads the
+pinned LibreDWG engine and verifies its SHA-256 before bundling it.
+
+```bash
+./gradlew assembleDebug          # debug APK
+./gradlew testDebugUnitTest      # unit tests
+./gradlew connectedDebugAndroidTest   # emulator gate (Android 16)
+./gradlew assembleRelease        # signed only with your own keystore env vars
+```
+
+Architecture notes: [docs/architecture.md](docs/architecture.md)
+(Arabic). Library and license evaluation:
+[docs/libraries.md](docs/libraries.md) (Arabic). Per-release notes:
+[docs/releases](docs/releases).
+
+### Contributing
+
+Contributions are welcome: small, focused changes, with a test for
+non-trivial logic. Never commit real drawings, coordinates, signing
+keys, or screenshots with real project data — synthetic samples only.
 
 ## License
 

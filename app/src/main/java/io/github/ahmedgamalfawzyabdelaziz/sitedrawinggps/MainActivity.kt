@@ -21,6 +21,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -118,6 +119,12 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.UpdateCheckOutcome
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.evaluateUpdateCheck
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldAutoCheckUpdates
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.updateCheckFailureReason
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.InstallGate
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.PendingInstallAction
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.installGate
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pendingInstallAction
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.INSTALL_PERMISSION_EXPLANATION
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.INSTALL_PERMISSION_STILL_DENIED
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseSha256File
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.verifySha256
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.signerSetsMatch
@@ -419,6 +426,32 @@ private fun RailItem(
     }
 }
 
+/**
+ * Updater install path (v0.2.3, mirroring AG-Guard): Android
+ * requires REQUEST_INSTALL_PACKAGES plus the user's one-time
+ * unknown-sources allowance before this app may hand a
+ * verified APK to the system installer.
+ */
+internal fun canInstallUpdates(context: Context): Boolean =
+    context.packageManager.canRequestPackageInstalls()
+
+internal fun unknownSourcesIntent(context: Context): Intent =
+    Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:" + context.packageName),
+    )
+
+internal fun installerIntent(context: Context, apk: File): Intent {
+    val uri = androidx.core.content.FileProvider.getUriForFile(
+        context, context.packageName + ".fileprovider", apk,
+    )
+    return Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun App() {
@@ -547,6 +580,49 @@ private fun App() {
     var updateBusy by remember { mutableStateOf(false) }
     var updateChecking by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
+    // Install-permission gate (v0.2.3): a verified APK waiting
+    // for the one-time unknown-sources allowance. Never a
+    // silent dead-end at the system installer.
+    var installPermissionNeeded by remember { mutableStateOf(false) }
+    var pendingInstallApk by remember {
+        mutableStateOf<java.io.File?>(null)
+    }
+    // Debug-only seam for the emulator gate: pre-stage a
+    // pending verified APK so the permission states can be
+    // driven without a real release download. Honoured only
+    // in debuggable builds; release builds ignore the extra.
+    val debugInstallGate = remember {
+        val debuggable = context.applicationInfo.flags and
+            android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val wanted = (context as? ComponentActivity)?.intent
+            ?.getBooleanExtra("debug_install_gate", false) == true
+        debuggable && wanted
+    }
+    LaunchedEffect(Unit) {
+        if (debugInstallGate) {
+            val dir = java.io.File(context.cacheDir, "update")
+                .apply { mkdirs() }
+            val probe = java.io.File(dir, "debug-gate.apk")
+            if (!probe.exists()) probe.writeBytes(byteArrayOf(0))
+            pendingInstallApk = probe
+            updateInfo = ReleaseInfo(
+                "9.9.9", "https://example.invalid/debug.apk", null,
+            )
+            installPermissionNeeded =
+                installGate(canInstallUpdates(context)) ==
+                    InstallGate.NEEDS_PERMISSION
+            updateState = if (installPermissionNeeded) {
+                INSTALL_PERMISSION_EXPLANATION
+            } else {
+                "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
+            }
+            DiagLog.log(
+                context,
+                "update: install debug-gate needed=" +
+                    installPermissionNeeded,
+            )
+        }
+    }
     val currentVersion = remember {
         try {
             context.packageManager
@@ -666,7 +742,95 @@ private fun App() {
         return certs.map { sha256Hex(it.toByteArray()) }.toSet()
     }
 
+    fun launchInstaller(apk: File) {
+        try {
+            DiagLog.log(context, "update: install installer-opened")
+            context.startActivity(installerIntent(context, apk))
+        } catch (e: Exception) {
+            updateState = "تعذر فتح مثبّت النظام " +
+                "(${e.javaClass.simpleName}). نزّل التحديث يدويًا " +
+                "من صفحة الإصدارات"
+            DiagLog.log(
+                context,
+                "update: install installer-open-failed " +
+                    e.javaClass.simpleName,
+            )
+        }
+    }
+
+    fun openInstallPermissionSettings() {
+        try {
+            DiagLog.log(
+                context, "update: install permission-settings-opened",
+            )
+            context.startActivity(unknownSourcesIntent(context))
+        } catch (e: Exception) {
+            updateState = "تعذر فتح شاشة السماح " +
+                "(${e.javaClass.simpleName}). افتح إعدادات الهاتف " +
+                "← التطبيقات ← «أنا فين؟» ← السماح بالتثبيت من " +
+                "هذا المصدر"
+            DiagLog.log(
+                context,
+                "update: install permission-settings-failed " +
+                    e.javaClass.simpleName,
+            )
+        }
+    }
+
+    // Returning from the unknown-sources settings (or any
+    // foreground return) with a verified APK waiting: continue
+    // automatically when granted, say so plainly when not.
+    fun onResumeInstallGate() {
+        if (!installPermissionNeeded) return
+        when (
+            pendingInstallAction(
+                hasPendingApk = pendingInstallApk != null,
+                canRequestInstalls = canInstallUpdates(context),
+            )
+        ) {
+            PendingInstallAction.CONTINUE -> {
+                val apk = pendingInstallApk!!
+                installPermissionNeeded = false
+                pendingInstallApk = null
+                updateState = "اتفعّل السماح؛ جاري فتح المثبّت…"
+                DiagLog.log(
+                    context,
+                    "update: install permission-granted-continue",
+                )
+                launchInstaller(apk)
+            }
+            PendingInstallAction.STILL_BLOCKED -> {
+                updateState = INSTALL_PERMISSION_STILL_DENIED
+                DiagLog.log(
+                    context,
+                    "update: install permission-still-denied",
+                )
+            }
+            PendingInstallAction.NONE -> {
+                installPermissionNeeded = false
+            }
+        }
+    }
+
     fun downloadUpdate() {
+        // A verified APK already waiting on the permission:
+        // continue it instead of downloading again.
+        val pending = pendingInstallApk
+        if (pending != null) {
+            if (canInstallUpdates(context)) {
+                installPermissionNeeded = false
+                pendingInstallApk = null
+                updateState = "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
+                launchInstaller(pending)
+            } else {
+                installPermissionNeeded = true
+                updateState = INSTALL_PERMISSION_EXPLANATION
+                DiagLog.log(
+                    context, "update: install permission-needed",
+                )
+            }
+            return
+        }
         val info = updateInfo ?: return
         if (updateBusy) return
         updateBusy = true
@@ -720,19 +884,25 @@ private fun App() {
                     DiagLog.log(context, "update: signer mismatch, refused")
                     return@thread
                 }
-                updateState = "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
                 DiagLog.log(context, "update: verified v${info.version}")
-                val uri = androidx.core.content.FileProvider.getUriForFile(
-                    context,
-                    context.packageName + ".fileprovider",
-                    apkFile,
-                )
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (installGate(canInstallUpdates(context)) ==
+                    InstallGate.NEEDS_PERMISSION
+                ) {
+                    // Verified but Android will block the
+                    // installer until the user allows installs
+                    // from this app once: explain and route,
+                    // never dead-end silently.
+                    pendingInstallApk = apkFile
+                    installPermissionNeeded = true
+                    updateState = INSTALL_PERMISSION_EXPLANATION
+                    DiagLog.log(
+                        context, "update: install permission-needed",
+                    )
+                } else {
+                    updateState =
+                        "التحديث جاهز ومتحقق منه؛ أكّد التثبيت"
+                    launchInstaller(apkFile)
                 }
-                context.startActivity(intent)
             } catch (e: Exception) {
                 updateState = "تعذر تنزيل التحديث (${e.javaClass.simpleName}). " +
                     "اتأكد من الإنترنت وجرّب تاني"
@@ -1292,6 +1462,7 @@ private fun App() {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    onResumeInstallGate()
                     // Recheck updates on return to foreground too
                     // (throttled inside), not only cold start: the
                     // process may have been alive since before a
@@ -1710,14 +1881,27 @@ private fun App() {
                             ?: "هيتثبت فوق نسختك ويحافظ على المعايرة والإعدادات",
                         fontSize = 12.sp,
                         color = Muted,
-                        maxLines = 2,
+                        maxLines = 4,
                     )
                 }
                 Button(
-                    onClick = { downloadUpdate() },
+                    onClick = {
+                        if (installPermissionNeeded) {
+                            openInstallPermissionSettings()
+                        } else {
+                            downloadUpdate()
+                        }
+                    },
                     enabled = !updateBusy,
                     modifier = Modifier.height(48.dp)
-                        .semantics { contentDescription = "نزّل التحديث وثبّته" },
+                        .semantics {
+                            contentDescription =
+                                if (installPermissionNeeded) {
+                                    "اسمح بالتثبيت"
+                                } else {
+                                    "نزّل التحديث وثبّته"
+                                }
+                        },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Teal, contentColor = Color.White,
@@ -1727,7 +1911,11 @@ private fun App() {
                     ),
                 ) {
                     Text(
-                        if (updateBusy) "جاري…" else "نزّل وثبّت",
+                        when {
+                            updateBusy -> "جاري…"
+                            installPermissionNeeded -> "اسمح بالتثبيت"
+                            else -> "نزّل وثبّت"
+                        },
                         maxLines = 1, softWrap = false, fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -2539,10 +2727,21 @@ private fun App() {
                         ) { checkForUpdates(manual = true) }
                         if (updateInfo != null) {
                             Chip(
-                                if (updateBusy) "جاري…" else "نزّل وثبّت",
+                                when {
+                                    updateBusy -> "جاري…"
+                                    installPermissionNeeded ->
+                                        "اسمح بالتثبيت"
+                                    else -> "نزّل وثبّت"
+                                },
                                 selected = true,
                                 enabled = !updateBusy,
-                            ) { downloadUpdate() }
+                            ) {
+                                if (installPermissionNeeded) {
+                                    openInstallPermissionSettings()
+                                } else {
+                                    downloadUpdate()
+                                }
+                            }
                         }
                     }
                     updateCheckMessage?.let { msg ->

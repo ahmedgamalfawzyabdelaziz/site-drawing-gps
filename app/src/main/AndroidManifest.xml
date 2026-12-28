@@ -7,6 +7,13 @@
     <!-- Only for the optional satellite layer, off by default.
          Drawings are opened from device storage and never uploaded. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app updater: install the verified update APK through
+         the system installer. Android still requires the user to
+         allow installs from this app once (unknown sources);
+         the app checks and routes to that setting, never
+         installs silently. -->
+    <uses-permission
+        android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <uses-feature
         android:name="android.hardware.location.gps"

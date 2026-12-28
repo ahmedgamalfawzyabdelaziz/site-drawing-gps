@@ -156,3 +156,42 @@ fun verifySha256(bytes: ByteArray, expectedHex: String?): Boolean {
  */
 fun signerSetsMatch(installed: Set<String>, candidate: Set<String>): Boolean =
     installed.isNotEmpty() && installed == candidate
+
+/**
+ * Install-permission gate (v0.2.3): Android blocks any app from
+ * installing another package until the user allows installs
+ * from this app once (unknown sources). v0.2.2 declared no
+ * REQUEST_INSTALL_PACKAGES and never checked, so the verified
+ * download would have dead-ended at the system installer.
+ */
+enum class InstallGate { READY, NEEDS_PERMISSION }
+
+fun installGate(canRequestInstalls: Boolean): InstallGate =
+    if (canRequestInstalls) {
+        InstallGate.READY
+    } else {
+        InstallGate.NEEDS_PERMISSION
+    }
+
+enum class PendingInstallAction { NONE, CONTINUE, STILL_BLOCKED }
+
+/** What to do when returning to the app with a verified APK
+ *  waiting on the install permission. */
+fun pendingInstallAction(
+    hasPendingApk: Boolean,
+    canRequestInstalls: Boolean,
+): PendingInstallAction = when {
+    !hasPendingApk -> PendingInstallAction.NONE
+    canRequestInstalls -> PendingInstallAction.CONTINUE
+    else -> PendingInstallAction.STILL_BLOCKED
+}
+
+const val INSTALL_PERMISSION_EXPLANATION =
+    "التحديث اتنزّل واتحقق منه. أندرويد محتاج سماح مرة واحدة " +
+        "عشان «أنا فين؟» يثبّت التحديث: دوس «اسمح بالتثبيت» " +
+        "وفعّل «السماح بالتثبيت من هذا المصدر»، وبعدين ارجع هنا " +
+        "وهيكمل التثبيت لوحده"
+
+const val INSTALL_PERMISSION_STILL_DENIED =
+    "لسه السماح مش مفعّل؛ التحديث متحمّل ومتحقق منه ومستني. " +
+        "دوس «اسمح بالتثبيت» وفعّل «السماح بالتثبيت من هذا المصدر»"

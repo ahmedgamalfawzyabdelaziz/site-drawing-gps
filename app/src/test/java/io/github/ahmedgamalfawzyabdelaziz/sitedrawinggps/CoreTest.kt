@@ -33,6 +33,12 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.UpdateCheckOutcome
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.evaluateUpdateCheck
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldAutoCheckUpdates
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.updateCheckFailureReason
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.InstallGate
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.PendingInstallAction
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.installGate
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pendingInstallAction
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.INSTALL_PERMISSION_EXPLANATION
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.INSTALL_PERMISSION_STILL_DENIED
 import java.io.File
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -636,5 +642,32 @@ class CoreTest {
         assertTrue(!signerSetsMatch(setOf("aa"), setOf("cc")))
         assertTrue(!signerSetsMatch(emptySet(), setOf("aa")))
         assertTrue(!signerSetsMatch(setOf("aa"), emptySet()))
+    }
+
+    @Test
+    fun installPermissionGateStates() {
+        // v0.2.3: the verified download must not dead-end at the
+        // system installer for lack of the unknown-sources
+        // allowance; every state is explicit.
+        assertEquals(InstallGate.READY, installGate(true))
+        assertEquals(InstallGate.NEEDS_PERMISSION, installGate(false))
+        assertEquals(
+            PendingInstallAction.NONE,
+            pendingInstallAction(hasPendingApk = false, canRequestInstalls = true),
+        )
+        assertEquals(
+            PendingInstallAction.NONE,
+            pendingInstallAction(hasPendingApk = false, canRequestInstalls = false),
+        )
+        assertEquals(
+            PendingInstallAction.CONTINUE,
+            pendingInstallAction(hasPendingApk = true, canRequestInstalls = true),
+        )
+        assertEquals(
+            PendingInstallAction.STILL_BLOCKED,
+            pendingInstallAction(hasPendingApk = true, canRequestInstalls = false),
+        )
+        assertTrue(INSTALL_PERMISSION_EXPLANATION.contains("اسمح بالتثبيت"))
+        assertTrue(INSTALL_PERMISSION_STILL_DENIED.contains("لسه السماح"))
     }
 }
