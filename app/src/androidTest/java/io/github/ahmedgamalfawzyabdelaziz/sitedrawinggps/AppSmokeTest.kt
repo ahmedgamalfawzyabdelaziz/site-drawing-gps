@@ -1968,6 +1968,12 @@ class AppSmokeTest {
                 rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
             )
             Thread.sleep(800)
+            assertTrue(
+                "pick mode not active",
+                device.wait(
+                    Until.hasObject(By.textContains("تحديد عنصر")), 5_000,
+                ),
+            )
             // Tap a grid over the fitted sample until an element
             // is picked (plots/roads/text cover most of it).
             val w = device.displayWidth
@@ -1975,8 +1981,13 @@ class AppSmokeTest {
             var picked = false
             outer@ for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f)) {
                 for (fx in listOf(0.55f, 0.45f, 0.65f, 0.35f, 0.75f)) {
-                    device.click((w * fx).toInt(), (h * fy).toInt())
-                    Thread.sleep(500)
+                    // input tap: a short tap the gesture detector
+                    // accepts (<400ms, no move); UiAutomator click
+                    // can hold too long on a slow emulator.
+                    device.executeShellCommand(
+                        "input tap ${(w * fx).toInt()} ${(h * fy).toInt()}",
+                    )
+                    Thread.sleep(600)
                     if (device.findObject(
                             By.textContains("العنصر المحدد"),
                         ) != null
