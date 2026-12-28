@@ -8,6 +8,9 @@ import android.graphics.Path
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.EntityIndex
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Lod
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapCoversViewport
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapMatrixValues
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.rasterExtent
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -53,19 +56,13 @@ class RenderedVector(
         viewScale: Double, viewOx: Double, viewOy: Double,
         rotationDeg: Double = 0.0,
     ): Matrix {
-        val k = viewScale / scale
-        val m = Matrix()
-        m.setScale((k / res).toFloat(), (k / res).toFloat())
-        m.postTranslate(
-            (viewOx + (bx - ox) * k).toFloat(),
-            (viewOy - (oy - by) * k).toFloat(),
+        val v = bitmapMatrixValues(
+            scale, ox, oy, bx, by, res,
+            viewScale, viewOx, viewOy, rotationDeg,
         )
-        // Compass rotation pivots on the view offset, matching
-        // ViewTransform: screen = offset + R * (northUp - offset).
-        if (rotationDeg != 0.0) {
-            m.postRotate(rotationDeg.toFloat(), viewOx.toFloat(), viewOy.toFloat())
+        return Matrix().apply {
+            setValues(FloatArray(9) { v[it].toFloat() })
         }
-        return m
     }
 
     /**
@@ -80,33 +77,12 @@ class RenderedVector(
         canvasW: Float,
         canvasH: Float,
         rotationDeg: Double = 0.0,
-    ): Boolean {
-        val k = viewScale / scale
-        if (k < 0.75 || k > 1.3) return false
-        val left = viewOx + (bx - ox) * k
-        val top = viewOy - (oy - by) * k
-        val right = left + bitmap.width / res * k
-        val bottom = top + bitmap.height / res * k
-        if (rotationDeg == 0.0) {
-            return left <= 0 && top <= 0 && right >= canvasW && bottom >= canvasH
-        }
-        // Rotated: every viewport corner, inverse-rotated into
-        // north-up screen space, must land inside the bitmap rect.
-        val rad = Math.toRadians(-rotationDeg)
-        val c = kotlin.math.cos(rad)
-        val sn = kotlin.math.sin(rad)
-        val corners = listOf(
-            0.0 to 0.0, canvasW.toDouble() to 0.0,
-            0.0 to canvasH.toDouble(), canvasW.toDouble() to canvasH.toDouble(),
-        )
-        return corners.all { (cx, cy) ->
-            val dx = cx - viewOx
-            val dy = cy - viewOy
-            val nx = viewOx + dx * c - dy * sn
-            val ny = viewOy + dx * sn + dy * c
-            nx >= left && nx <= right && ny >= top && ny <= bottom
-        }
-    }
+    ): Boolean = bitmapCoversViewport(
+        scale, ox, oy, bx, by,
+        bitmap.width / res, bitmap.height / res,
+        viewScale, viewOx, viewOy,
+        canvasW.toDouble(), canvasH.toDouble(), rotationDeg,
+    )
 }
 
 /**
@@ -130,6 +106,7 @@ fun renderVector(
     isCurrent: () -> Boolean = { true },
     rotationDeg: Double = 0.0,
     marginFrac: Double = 0.3,
+    coverRotation: Boolean = false,
 ): RenderedVector? {
     // Cooperative cancellation: coroutine cancellation alone cannot
     // stop this CPU loop, so a superseded render (e.g. rapid layer
@@ -140,15 +117,19 @@ fun renderVector(
     // 30% margin on every side so ordinary pans stay inside the
     // bitmap; cap total pixels so a tall phone cannot allocate an
     // unbounded bitmap.
-    val marginX = canvasW * marginFrac
-    val marginY = canvasH * marginFrac
-    val wantW = canvasW + 2 * marginX
-    val wantH = canvasH + 2 * marginY
+    // Compass mode must cover the viewport diagonal at every
+    // heading or coverage never passes and rendering loops.
+    val extent = rasterExtent(
+        canvasW.toDouble(), canvasH.toDouble(),
+        marginFrac, coverRotation,
+    )
+    val wantW = extent[0]
+    val wantH = extent[1]
     val res = min(1.0, sqrt(6_000_000.0 / max(1.0, wantW * wantH)))
     val bmpW = max(1, (wantW * res).toInt())
     val bmpH = max(1, (wantH * res).toInt())
-    val bx = -marginX
-    val by = -marginY
+    val bx = extent[2]
+    val by = extent[3]
 
     val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)

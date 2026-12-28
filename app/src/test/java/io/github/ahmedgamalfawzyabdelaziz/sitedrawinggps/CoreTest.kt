@@ -21,6 +21,10 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.boundsLookLikeRedB
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.gpsVisibility
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tileZoomFor
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.TileCachePolicy
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DownloadProgress
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapCoversViewport
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.bitmapMatrixValues
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.rasterExtent
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
@@ -539,6 +543,113 @@ class CoreTest {
         val s2 = smoothHeadingDeg(10.0, 350.0, 0.5)
         assertEquals(0.0, s2, 1e-9)
         assertEquals(45.0, smoothHeadingDeg(0.0, 90.0, 0.5), 1e-9)
+    }
+
+    @Test
+    fun compassBitmapCoversViewportAtEveryHeading() {
+        // v0.2.5 phone report: compass on -> drawing disappears,
+        // "drawing…" flickers. Tall viewport diagonal exceeds
+        // width+55% margin, so coverage never passed and the
+        // render loop repeated forever. The compass raster must
+        // cover at every heading while rotating around centre,
+        // with no re-raster needed for rotation alone.
+        val w = 1080.0
+        val h = 2400.0
+        val scale = 0.01
+        // Drawing point pinned at screen centre, large grid coords.
+        val centre = Pt(400_000.0, 800_000.0)
+        val base = ViewTransform(scale, 0.0, 0.0)
+            .centeredOn(centre, w, h)
+        val ext = rasterExtent(w, h, 0.55, coverRotation = true)
+        var heading = 0.0
+        while (heading < 360.0) {
+            val v = base.withRotation(-heading, w / 2, h / 2)
+            assertTrue(
+                "heading=$heading must be covered",
+                bitmapCoversViewport(
+                    scale, base.ox, base.oy,
+                    ext[2], ext[3], ext[0], ext[1],
+                    v.scale, v.ox, v.oy, w, h, v.rotationDeg,
+                ),
+            )
+            heading += 7.0
+        }
+        // Old margin really was insufficient (regression guard).
+        val old = rasterExtent(w, h, 0.55, coverRotation = false)
+        val sideways = base.withRotation(-90.0, w / 2, h / 2)
+        assertTrue(
+            !bitmapCoversViewport(
+                scale, base.ox, base.oy,
+                old[2], old[3], old[0], old[1],
+                sideways.scale, sideways.ox, sideways.oy,
+                w, h, sideways.rotationDeg,
+            ),
+        )
+        // Zoom with compass: beyond sharpness band needs re-raster,
+        // inside it does not (bounded renders, no loop).
+        val rot = base.withRotation(-40.0, w / 2, h / 2)
+        for ((zoom, covered) in listOf(1.2 to true, 2.0 to false, 0.5 to false)) {
+            val z = rot.zoomedAt(w / 2, h / 2, 0.0, 0.0, zoom)
+            assertEquals(
+                "zoom=$zoom",
+                covered,
+                bitmapCoversViewport(
+                    scale, base.ox, base.oy, ext[2], ext[3], ext[0], ext[1],
+                    z.scale, z.ox, z.oy, w, h, z.rotationDeg,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun bitmapMatrixKeepsCentrePinnedUnderRotation() {
+        // Bitmap pixel at the raster centre must map to the screen
+        // centre at any heading/scale, even with huge view offsets
+        // (deep zoom on national-grid coordinates).
+        val w = 1080.0
+        val h = 2400.0
+        val scale = 2.0
+        val centre = Pt(400_000.0, 800_000.0)
+        val base = ViewTransform(scale, 0.0, 0.0)
+            .centeredOn(centre, w, h)
+        val ext = rasterExtent(w, h, 0.55, coverRotation = true)
+        val res = 0.5
+        // Bitmap pixel of screen centre at raster time.
+        val cu = (w / 2 - ext[2]) * res
+        val cv = (h / 2 - ext[3]) * res
+        for (heading in listOf(0.0, 37.0, 90.0, 181.0, 359.0)) {
+            val v = base.withRotation(-heading, w / 2, h / 2)
+            val m = bitmapMatrixValues(
+                scale, base.ox, base.oy, ext[2], ext[3], res,
+                v.scale, v.ox, v.oy, v.rotationDeg,
+            )
+            val x = m[0] * cu + m[1] * cv + m[2]
+            val y = m[3] * cu + m[4] * cv + m[5]
+            assertEquals("heading=$heading x", w / 2, x, 1e-6)
+            assertEquals("heading=$heading y", h / 2, y, 1e-6)
+        }
+    }
+
+    @Test
+    fun downloadProgressPercentMovesAndLabels() {
+        // Fake throttled download: percent must move 0 -> 100,
+        // never freeze, with MB and speed in the label.
+        val total = 4_400_000L
+        var last = -1
+        for (done in listOf(0L, 440_000L, 2_200_000L, 4_399_999L, total)) {
+            val p = DownloadProgress(done, total, 1_048_576.0)
+            assertTrue(p.percent!! >= last)
+            last = p.percent!!
+            assertTrue(p.label().contains("٪"))
+            assertTrue(p.label().contains("ميجا"))
+        }
+        assertEquals(0, DownloadProgress(0, total, 0.0).percent)
+        assertEquals(50, DownloadProgress(total / 2, total, 0.0).percent)
+        assertEquals(100, DownloadProgress(total, total, 0.0).percent)
+        // Unknown size: indeterminate percent, MB still shown.
+        val unknown = DownloadProgress(1_048_576, -1, 524_288.0)
+        assertEquals(null, unknown.percent)
+        assertTrue(unknown.label().contains("1.0 ميجا"))
     }
 
     @Test

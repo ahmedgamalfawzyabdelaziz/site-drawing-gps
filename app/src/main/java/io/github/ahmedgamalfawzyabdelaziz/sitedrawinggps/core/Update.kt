@@ -13,6 +13,40 @@ import java.security.MessageDigest
  * the UI layer. Automatic failures stay quiet (log only);
  * a manual check always reports its outcome to the user.
  */
+/**
+ * Live download progress for the updater (user request: a moving
+ * percentage, never a frozen spinner). [percent] is null only
+ * when the server gave no total size; text always shows MB
+ * downloaded and, once measurable, speed.
+ */
+data class DownloadProgress(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val bytesPerSecond: Double,
+) {
+    val percent: Int?
+        get() = if (totalBytes > 0) {
+            (downloadedBytes * 100 / totalBytes).toInt().coerceIn(0, 100)
+        } else {
+            null
+        }
+
+    fun label(): String {
+        fun mb(b: Long) = "%.1f".format(b / 1_048_576.0)
+        val speed = if (bytesPerSecond > 0) {
+            " • ${"%.1f".format(bytesPerSecond / 1_048_576.0)} ميجا/ث"
+        } else {
+            ""
+        }
+        return if (percent != null) {
+            "جاري تنزيل التحديث… $percent٪ " +
+                "(${mb(downloadedBytes)} من ${mb(totalBytes)} ميجا)$speed"
+        } else {
+            "جاري تنزيل التحديث… ${mb(downloadedBytes)} ميجا$speed"
+        }
+    }
+}
+
 data class ReleaseInfo(
     val version: String,
     val apkUrl: String,

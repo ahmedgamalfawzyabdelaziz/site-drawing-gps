@@ -15,6 +15,7 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Calibration
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.LatLon
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Pt
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Formats
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ViewTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1191,6 +1192,78 @@ class AppSmokeTest {
             "zoomed-out render blank",
             brightPixels(out) > 100,
         )
+    }
+
+    @Test
+    fun compassRotationKeepsBitmapCoveringViewport() {
+        // v0.2.5 phone report: compass on -> drawing disappears,
+        // "drawing…" flickers. Simulated continuous heading
+        // rotation on a tall viewport: one compass raster must
+        // cover every heading (no re-raster loop), and its matrix
+        // must keep the centre pinned.
+        val ox0 = 400_000.0
+        val oy0 = 800_000.0
+        val entities = listOf(
+            Entity(
+                "polyline", "L",
+                listOf(
+                    Pt(ox0, oy0), Pt(ox0 + 100, oy0),
+                    Pt(ox0 + 100, oy0 + 100), Pt(ox0, oy0 + 100),
+                ),
+                closed = true,
+            ),
+            Entity(
+                "line", "L",
+                listOf(Pt(ox0, oy0), Pt(ox0 + 100, oy0 + 100)),
+            ),
+        )
+        val drawing = DxfDrawing(
+            entities,
+            listOf(LayerInfo("L", 0xFFF2F2F7, true)),
+            Bounds(ox0, oy0, ox0 + 100, oy0 + 100),
+            null, null, DxfStats(emptyMap(), 0, false),
+        )
+        val index = EntityIndex(drawing)
+        val w = 1080f
+        val h = 2400f
+        val scale = 8.0
+        val base = ViewTransform(scale, 0.0, 0.0)
+            .centeredOn(Pt(ox0 + 50, oy0 + 50), w.toDouble(), h.toDouble())
+        val r = renderVector(
+            index, BooleanArray(1) { true }, "synthetic-compass",
+            0, 1f, scale, base.ox, base.oy, w, h,
+            rotationDeg = 0.0, marginFrac = 0.55,
+            coverRotation = true,
+        )!!
+        assertTrue("compass raster drew nothing", r.drawn >= 1)
+        var heading = 0.0
+        while (heading < 360.0) {
+            val v = base.withRotation(
+                -heading, w / 2.0, h / 2.0,
+            )
+            assertTrue(
+                "heading=$heading not covered",
+                r.covers(v.scale, v.ox, v.oy, w, h, v.rotationDeg),
+            )
+            // Centre bitmap pixel maps to screen centre.
+            val cu = (w / 2 - r.bx) * r.res
+            val cv = (h / 2 - r.by) * r.res
+            val pts = floatArrayOf(cu.toFloat(), cv.toFloat())
+            r.matrix(v.scale, v.ox, v.oy, v.rotationDeg)
+                .mapPoints(pts)
+            assertEquals(w / 2.0, pts[0].toDouble(), 1.0)
+            assertEquals(h / 2.0, pts[1].toDouble(), 1.0)
+            heading += 5.0
+        }
+        // Zoom in/out with compass still bounded: inside the
+        // sharpness band covered, outside needs one re-raster.
+        val rot = base.withRotation(-40.0, w / 2.0, h / 2.0)
+        val zin = rot.zoomedAt(w / 2.0, h / 2.0, 0.0, 0.0, 1.2)
+        assertTrue(r.covers(zin.scale, zin.ox, zin.oy, w, h, -40.0))
+        val zbig = rot.zoomedAt(w / 2.0, h / 2.0, 0.0, 0.0, 2.0)
+        assertTrue(!r.covers(zbig.scale, zbig.ox, zbig.oy, w, h, -40.0))
+        val zout = rot.zoomedAt(w / 2.0, h / 2.0, 0.0, 0.0, 0.5)
+        assertTrue(!r.covers(zout.scale, zout.ox, zout.oy, w, h, -40.0))
     }
 
     @Test

@@ -102,6 +102,110 @@ data class ViewTransform(
     }
 }
 
+/**
+ * Raster extent (wantW, wantH, bx, by in screen px) for the
+ * offscreen drawing bitmap. In compass mode the bitmap must cover
+ * the viewport at EVERY heading: a tall phone's viewport diagonal
+ * is wider than width+55% margin, so the old margin left the
+ * rotated corners outside the bitmap, the coverage check never
+ * passed, and the render loop re-rasterised forever with the
+ * "drawing…" pill flickering and the drawing disappearing
+ * (v0.2.5 phone report). Covering the diagonal fixes coverage by
+ * construction; pixel cap is applied by the caller via res.
+ */
+fun rasterExtent(
+    canvasW: Double,
+    canvasH: Double,
+    marginFrac: Double,
+    coverRotation: Boolean,
+): DoubleArray {
+    var wantW = canvasW * (1 + 2 * marginFrac)
+    var wantH = canvasH * (1 + 2 * marginFrac)
+    if (coverRotation) {
+        val diag = hypot(canvasW, canvasH) * 1.12
+        wantW = max(wantW, diag)
+        wantH = max(wantH, diag)
+    }
+    return doubleArrayOf(
+        wantW, wantH,
+        (canvasW - wantW) / 2, (canvasH - wantH) / 2,
+    )
+}
+
+/**
+ * True while a bitmap rasterised north-up at ([rasterScale],
+ * [rasterOx], [rasterOy]) with top-left ([bx], [by]) and size
+ * ([bmpW], [bmpH]) screen px still covers the whole viewport at
+ * the current view, rotation included. Pure double math: the
+ * previous form compared against a rect anchored at the (possibly
+ * huge) view offset.
+ */
+fun bitmapCoversViewport(
+    rasterScale: Double,
+    rasterOx: Double,
+    rasterOy: Double,
+    bx: Double,
+    by: Double,
+    bmpW: Double,
+    bmpH: Double,
+    viewScale: Double,
+    viewOx: Double,
+    viewOy: Double,
+    canvasW: Double,
+    canvasH: Double,
+    rotationDeg: Double,
+): Boolean {
+    val k = viewScale / rasterScale
+    if (k < 0.75 || k > 1.3) return false
+    val rad = Math.toRadians(-rotationDeg)
+    val c = cos(rad)
+    val sn = sin(rad)
+    val corners = listOf(
+        0.0 to 0.0, canvasW to 0.0, 0.0 to canvasH, canvasW to canvasH,
+    )
+    return corners.all { (cx, cy) ->
+        val dx = cx - viewOx
+        val dy = cy - viewOy
+        // North-up screen position of this corner at raster time.
+        val px = rasterOx + (dx * c - dy * sn) / k
+        val py = rasterOy + (dx * sn + dy * c) / k
+        px >= bx && px <= bx + bmpW && py >= by && py <= by + bmpH
+    }
+}
+
+/**
+ * Affine values (Android Matrix order) mapping bitmap pixels to
+ * current screen coords. Computed directly in double precision:
+ * building it as scale+translate+rotate about the view offset put
+ * the rotation pivot millions of pixels away at deep zoom, and
+ * float matrix math flung the bitmap off screen in compass mode.
+ */
+fun bitmapMatrixValues(
+    rasterScale: Double,
+    rasterOx: Double,
+    rasterOy: Double,
+    bx: Double,
+    by: Double,
+    res: Double,
+    viewScale: Double,
+    viewOx: Double,
+    viewOy: Double,
+    rotationDeg: Double,
+): DoubleArray {
+    val k = viewScale / rasterScale
+    val rad = Math.toRadians(rotationDeg)
+    val c = cos(rad)
+    val sn = sin(rad)
+    val a = k / res
+    val dx = bx - rasterOx
+    val dy = by - rasterOy
+    return doubleArrayOf(
+        a * c, -a * sn, viewOx + k * (dx * c - dy * sn),
+        a * sn, a * c, viewOy + k * (dx * sn + dy * c),
+        0.0, 0.0, 1.0,
+    )
+}
+
 /** Normalise an angle to [0, 360). */
 fun normalizeDeg(deg: Double): Double {
     var d = deg % 360.0

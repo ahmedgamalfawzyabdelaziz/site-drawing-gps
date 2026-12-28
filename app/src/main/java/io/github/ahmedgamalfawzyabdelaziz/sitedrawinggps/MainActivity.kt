@@ -56,6 +56,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -97,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Bounds
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DownloadProgress
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Calibration
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfDrawing
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.DxfParser
@@ -581,6 +583,11 @@ private fun App() {
     var updateDismissed by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<String?>(null) }
     var updateBusy by remember { mutableStateOf(false) }
+    // Live APK download progress (percent/MB/speed), shown in the
+    // banner and Tools; null when not downloading.
+    var downloadProgress by remember {
+        mutableStateOf<DownloadProgress?>(null)
+    }
     var updateChecking by remember { mutableStateOf(false) }
     var updateCheckMessage by remember { mutableStateOf<String?>(null) }
     // Install-permission gate (v0.2.3): a verified APK waiting
@@ -872,7 +879,8 @@ private fun App() {
         val info = updateInfo ?: return
         if (updateBusy) return
         updateBusy = true
-        updateState = "جاري تنزيل التحديث…"
+        updateState = "جاري تنزيل التحديث… 0٪"
+        downloadProgress = DownloadProgress(0, 0, 0.0)
         thread {
             try {
                 fun fetch(url: String): ByteArray {
@@ -882,8 +890,57 @@ private fun App() {
                     conn.setRequestProperty("User-Agent", "site-drawing-gps")
                     return conn.inputStream.use { it.readBytes() }
                 }
-                val apkBytes = fetch(info.apkUrl)
-                updateState = "جاري التحقق من التحديث…"
+                // Streamed APK download with live progress: the
+                // percentage must visibly move (user request),
+                // throttled to ~7 updates/s so recomposition
+                // stays cheap. Speed is a simple elapsed average.
+                fun fetchApk(url: String): ByteArray {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 60000
+                    conn.setRequestProperty("User-Agent", "site-drawing-gps")
+                    val total = conn.contentLengthLong
+                    val started = System.nanoTime()
+                    var lastUi = 0L
+                    var downloaded = 0L
+                    val out = java.io.ByteArrayOutputStream()
+                    conn.inputStream.use { input ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            downloaded += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastUi >= 140) {
+                                lastUi = now
+                                val secs =
+                                    (System.nanoTime() - started) / 1e9
+                                val progress = DownloadProgress(
+                                    downloaded, total,
+                                    if (secs > 0.2) {
+                                        downloaded / secs
+                                    } else {
+                                        0.0
+                                    },
+                                )
+                                downloadProgress = progress
+                                updateState = progress.label()
+                            }
+                        }
+                    }
+                    val done = DownloadProgress(
+                        downloaded,
+                        if (total > 0) total else downloaded,
+                        0.0,
+                    )
+                    downloadProgress = done
+                    updateState = done.label()
+                    return out.toByteArray()
+                }
+                val apkBytes = fetchApk(info.apkUrl)
+                downloadProgress = null
+                updateState = "اكتمل التنزيل 100٪؛ جاري التحقق من التحديث…"
                 // Mandatory SHA-256 from the release asset.
                 val expected = info.sha256Url?.let {
                     parseSha256File(fetch(it).toString(Charsets.UTF_8))
@@ -947,6 +1004,7 @@ private fun App() {
                 DiagLog.logThrowable(context, "update: download failed", e)
             } finally {
                 updateBusy = false
+                downloadProgress = null
             }
         }
     }
@@ -1686,6 +1744,7 @@ private fun App() {
         }
         var lastScale = -1.0
         var stableChecks = 0
+        var lastRenderDoneAt = 0L
         while (true) {
             val cur = rendered
             val need = canvasW > 1f && canvasH > 1f && (
@@ -1719,6 +1778,17 @@ private fun App() {
                 ++stableChecks < 2
             ) {
                 kotlinx.coroutines.delay(90)
+                continue
+            }
+            // A bitmap is already on screen: never re-raster in a
+            // tight loop (v0.2.5 compass coverage could never pass
+            // and renders repeated ~10x/second, flickering the
+            // progress pill). Background refresh at most ~1.5/s;
+            // the visible bitmap keeps rotating meanwhile.
+            if (cur != null && cur.fingerprint == d.fingerprint &&
+                System.currentTimeMillis() - lastRenderDoneAt < 650
+            ) {
+                kotlinx.coroutines.delay(120)
                 continue
             }
             stableChecks = 0
@@ -1756,6 +1826,7 @@ private fun App() {
                         // Wider margin in compass mode so rotating
                         // the phone does not expose unrendered corners.
                         marginFrac = if (headingUp) 0.55 else 0.3,
+                        coverRotation = headingUp,
                     )
                 }
                 if (result != null && gen == renderGen[0]) {
@@ -1778,6 +1849,7 @@ private fun App() {
                 kotlinx.coroutines.delay(1000)
             } finally {
                 if (gen == renderGen[0]) rendering = false
+                lastRenderDoneAt = System.currentTimeMillis()
             }
         }
     }
@@ -1983,6 +2055,22 @@ private fun App() {
                         color = Muted,
                         maxLines = 4,
                     )
+                    downloadProgress?.let { prog ->
+                        if (prog.percent != null) {
+                            LinearProgressIndicator(
+                                progress = { prog.percent!! / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                color = Cyan,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                color = Cyan,
+                            )
+                        }
+                    }
                 }
                 Button(
                     onClick = {
@@ -2614,7 +2702,12 @@ private fun App() {
                     Text(pillText, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
             }
-            if (rendering && drawing?.vector != null) {
+            // Progress only for the first raster of a drawing:
+            // background re-rasters keep the old bitmap visible and
+            // must not flicker a message over it (compass report).
+            if (rendering && drawing?.vector != null &&
+                rendered?.fingerprint != drawing?.fingerprint
+            ) {
                 Row(
                     modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = 56.dp)
@@ -2860,6 +2953,20 @@ private fun App() {
                     }
                     updateState?.let { st ->
                         Text(st, fontSize = 13.sp, color = Muted)
+                    }
+                    downloadProgress?.let { prog ->
+                        if (prog.percent != null) {
+                            LinearProgressIndicator(
+                                progress = { prog.percent!! / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Cyan,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Cyan,
+                            )
+                        }
                     }
                     Text("وضع اللمس", fontWeight = FontWeight.Bold)
                     FlowRow(
@@ -3479,7 +3586,6 @@ private fun fetchTile(
                 if (bmp != null) {
                     file.setLastModified(System.currentTimeMillis())
                     cache[key] = bmp
-                    DiagLog.log(context, "satellite: cache hit z=$z")
                     return@execute
                 }
                 file.delete()
