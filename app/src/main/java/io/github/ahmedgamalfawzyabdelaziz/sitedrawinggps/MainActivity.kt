@@ -24,6 +24,7 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -53,6 +54,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +65,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -146,6 +149,13 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.searchEntities
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isPureNumberQuery
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.RoadGraph
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.RouteResult
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.buildRoadGraph
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.findRoute
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.roadLayersByName
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.suggestRoadLayers
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import java.io.File
 import java.util.Locale
@@ -258,14 +268,24 @@ private fun parseNum(text: String): Double? {
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Chip(
+    label: String, selected: Boolean = false, enabled: Boolean = true,
+    desc: String? = null, onClick: () -> Unit,
+) {
+    val chipModifier = Modifier.height(48.dp).then(
+        if (desc != null) {
+            Modifier.semantics { contentDescription = desc }
+        } else {
+            Modifier
+        },
+    )
     val content: @Composable () -> Unit = {
         Text(label, maxLines = 1, softWrap = false, fontSize = 14.sp)
     }
     if (selected) {
         Button(
             onClick = onClick, enabled = enabled,
-            modifier = Modifier.height(48.dp),
+            modifier = chipModifier,
             shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Teal, contentColor = Color.White,
@@ -275,7 +295,7 @@ private fun Chip(label: String, selected: Boolean = false, enabled: Boolean = tr
     } else {
         OutlinedButton(
             onClick = onClick, enabled = enabled,
-            modifier = Modifier.height(48.dp)
+            modifier = chipModifier
                 .background(NavyPanel, RoundedCornerShape(24.dp)),
             shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Pale),
@@ -541,6 +561,39 @@ private fun App() {
     var stakeTarget by remember { mutableStateOf<Pt?>(null) }
     var stakeLabel by remember { mutableStateOf("") }
     var stakeAlerted by remember { mutableStateOf(false) }
+    // v0.5.0 layer identity: display-name renames, the chosen
+    // plot/building-number layer, road layer(s) for routing,
+    // and search scope — all per drawing, persisted in the
+    // drawing state file. The user's file is never modified.
+    val layerDisplayNames = remember { mutableStateMapOf<String, String>() }
+    var plotLayer by remember { mutableStateOf<String?>(null) }
+    val roadLayers = remember { mutableStateListOf<String>() }
+    val searchLayers = remember { mutableStateListOf<String>() }
+    var searchScopePlotOnly by remember { mutableStateOf(false) }
+    var searchExactOverride by remember { mutableStateOf<Boolean?>(null) }
+    var showSearchLayers by remember { mutableStateOf(false) }
+    var renameLayerTarget by remember { mutableStateOf<String?>(null) }
+    var renameLayerText by remember { mutableStateOf("") }
+    // Unsaved-changes tracking: renames/hidden/calibration mark
+    // dirty instead of saving silently; closing or opening
+    // another drawing asks «حفظ التغييرات؟» first.
+    var stateDirty by remember { mutableStateOf(false) }
+    var pendingCloseAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Road route for the current stakeout target, recomputed
+    // as GPS moves; null = straight-line fallback (explained).
+    var roadRoute by remember { mutableStateOf<RouteResult?>(null) }
+    var roadRouteNote by remember { mutableStateOf<String?>(null) }
+    val roadGraphCache = remember {
+        object {
+            var key: String? = null
+            var graph: RoadGraph? = null
+        }
+    }
+    fun layerLabel(name: String): String =
+        layerDisplayNames[name]?.takeIf { it.isNotBlank() } ?: name
+    fun markDirty() {
+        stateDirty = true
+    }
     val hiddenEntities = remember { mutableStateListOf<Int>() }
     val extracted = remember { mutableStateListOf<ExtractedPoint>() }
     val checkpoints = remember { mutableStateListOf<Checkpoint>() }
@@ -1194,6 +1247,22 @@ private fun App() {
                 JSONArray().apply { hiddenEntities.forEach { put(it) } },
             )
             root.put(
+                "layerDisplayNames",
+                JSONObject().apply {
+                    layerDisplayNames.forEach { (k, v) -> put(k, v) }
+                },
+            )
+            plotLayer?.let { root.put("plotLayer", it) }
+            root.put(
+                "roadLayers",
+                JSONArray().apply { roadLayers.forEach { put(it) } },
+            )
+            root.put(
+                "searchLayers",
+                JSONArray().apply { searchLayers.forEach { put(it) } },
+            )
+            root.put("searchScopePlotOnly", searchScopePlotOnly)
+            root.put(
                 "extracted",
                 JSONArray().apply {
                     extracted.forEach {
@@ -1217,9 +1286,116 @@ private fun App() {
                 },
             )
             storageFile(d).writeText(root.toString())
+            stateDirty = false
         } catch (_: Exception) {
             // Persistence is best-effort; the drawing itself is untouched.
         }
+    }
+
+    /** Run [action] now, or ask to save first when dirty. */
+    fun guardUnsaved(action: () -> Unit) {
+        if (stateDirty && drawing != null) {
+            pendingCloseAction = action
+        } else {
+            action()
+        }
+    }
+
+    // Back with unsaved changes asks first; panels close first.
+    BackHandler(enabled = stateDirty || showLayers || showTools || showSearch) {
+        when {
+            showSearch -> showSearch = false
+            showLayers -> showLayers = false
+            showTools -> showTools = false
+            stateDirty -> pendingCloseAction = {
+                (context as? ComponentActivity)?.finish()
+            }
+        }
+    }
+    if (pendingCloseAction != null) {
+        AlertDialog(
+            onDismissRequest = { pendingCloseAction = null },
+            title = { Text("حفظ التغييرات؟") },
+            text = {
+                Text(
+                    "عندك تغييرات على اللوحة دي لسه ما اتحفظتش " +
+                        "(أسماء طبقات/عناصر مخفية/معايرة). الحفظ بيبقى " +
+                        "في ملف حالة اللوحة على الجهاز؛ ملفك الأصلي " +
+                        "ما بيتعدلش أبدًا.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    saveState()
+                    val action = pendingCloseAction
+                    pendingCloseAction = null
+                    toast("اتحفظت تغييرات اللوحة")
+                    DiagLog.log(context, "state: saved-on-close")
+                    action?.invoke()
+                }) { Text("حفظ") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        stateDirty = false
+                        val action = pendingCloseAction
+                        pendingCloseAction = null
+                        DiagLog.log(context, "state: discarded-on-close")
+                        action?.invoke()
+                    }) { Text("تجاهل") }
+                    TextButton(onClick = { pendingCloseAction = null }) {
+                        Text("إلغاء")
+                    }
+                }
+            },
+        )
+    }
+    // Rename-layer dialog: display name only, per drawing.
+    val renameTarget = renameLayerTarget
+    if (renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { renameLayerTarget = null },
+            title = { Text("إعادة تسمية الطبقة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "الاسم الأصلي في الملف: $renameTarget. الاسم " +
+                            "الجديد للعرض والبحث بس وبيتحفظ للوحة " +
+                            "دي؛ ملفك الأصلي ما بيتعدلش.",
+                        fontSize = 13.sp,
+                    )
+                    OutlinedTextField(
+                        value = renameLayerText,
+                        onValueChange = { renameLayerText = it },
+                        label = { Text("الاسم الجديد، زي: رقم مبنى") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                            .semantics {
+                                contentDescription = "خانة اسم الطبقة الجديد"
+                            },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val newName = renameLayerText.trim()
+                    if (newName.isEmpty() || newName == renameTarget) {
+                        layerDisplayNames.remove(renameTarget)
+                    } else {
+                        layerDisplayNames[renameTarget] = newName
+                    }
+                    markDirty()
+                    renameLayerTarget = null
+                    toast("اتسمت الطبقة «${layerLabel(renameTarget)}»؛ هتتسأل عن الحفظ قبل القفل")
+                    DiagLog.log(context, "layer: renamed")
+                }) { Text("حفظ الاسم") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameLayerTarget = null }) {
+                    Text("إلغاء")
+                }
+            },
+        )
     }
 
     fun loadState(d: LoadedDrawing) {
@@ -1229,6 +1405,17 @@ private fun App() {
         checkpoints.clear()
         hiddenEntities.clear()
         pickedIndex = null
+        layerDisplayNames.clear()
+        plotLayer = null
+        roadLayers.clear()
+        searchLayers.clear()
+        searchScopePlotOnly = false
+        searchExactOverride = null
+        roadRoute = null
+        roadRouteNote = null
+        roadGraphCache.key = null
+        roadGraphCache.graph = null
+        stateDirty = false
         try {
             val file = storageFile(d)
             if (!file.exists()) return
@@ -1253,6 +1440,27 @@ private fun App() {
                 }
                 hiddenEntities.removeAll { it < 0 }
             }
+            root.optJSONObject("layerDisplayNames")?.let { obj ->
+                obj.keys().forEach { k ->
+                    val v = obj.optString(k, "")
+                    if (v.isNotBlank()) layerDisplayNames[k] = v
+                }
+            }
+            plotLayer = root.optString("plotLayer", "")
+                .takeIf { it.isNotBlank() }
+            root.optJSONArray("roadLayers")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }
+                        ?.let { roadLayers.add(it) }
+                }
+            }
+            root.optJSONArray("searchLayers")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }
+                        ?.let { searchLayers.add(it) }
+                }
+            }
+            searchScopePlotOnly = root.optBoolean("searchScopePlotOnly", false)
             root.optJSONArray("extracted")?.let { arr ->
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
@@ -1555,7 +1763,7 @@ private fun App() {
                 .edit().putString("lastDrawingUri", uri.toString()).apply()
         } catch (_: Exception) {
         }
-        openUri(uri)
+        guardUnsaved { openUri(uri) }
     }
     // The drawing changes every visit: offer the last one, never force it.
     val lastDrawingUri = remember {
@@ -2064,6 +2272,67 @@ private fun App() {
         }
     }
 
+    // Road route (v0.5.0): guide along road lines, not through
+    // buildings. Graph built once per drawing + road-layer
+    // choice and cached; A* rerun as GPS moves. No connected
+    // road path = straight line + plain message, never invented.
+    LaunchedEffect(
+        gpsDrawingPt, stakeTarget, roadLayers.toList(), drawing,
+    ) {
+        val gp = gpsDrawingPt
+        val target = stakeTarget
+        val vec = drawing?.vector
+        if (gp == null || target == null || vec == null) {
+            roadRoute = null
+            roadRouteNote = null
+            return@LaunchedEffect
+        }
+        val chosen = roadLayers.toSet()
+        val effective = chosen.ifEmpty {
+            roadLayersByName(vec.layers.map { it.name }).toSet()
+        }
+        if (effective.isEmpty()) {
+            roadRoute = null
+            roadRouteNote =
+                "علّم طبقات الطرق من «طبقات» (زر «طريق») عشان " +
+                    "التوجيه يمشي على الطريق؛ دلوقتي خط مستقيم"
+            return@LaunchedEffect
+        }
+        val fp = drawing!!.fingerprint
+        val key = fp + "|" + effective.sorted().joinToString(",")
+        val result = kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.Default,
+        ) {
+            val graph = if (roadGraphCache.key == key) {
+                roadGraphCache.graph
+            } else {
+                val span = max(
+                    drawing!!.fitBounds.width,
+                    drawing!!.fitBounds.height,
+                )
+                val tol = (span * 0.001).coerceIn(0.1, 5.0)
+                buildRoadGraph(vec.entities, effective, tol).also {
+                    roadGraphCache.key = key
+                    roadGraphCache.graph = it
+                }
+            }
+            graph?.let { findRoute(it, gp, target) }
+        }
+        roadRoute = result
+        roadRouteNote = when {
+            result != null && chosen.isEmpty() ->
+                "التوجيه على طبقات طرق مقترحة بالاسم؛ عدّلها من «طبقات»"
+            result != null -> null
+            else ->
+                "لا يوجد طريق متصل في اللوحة بين مكانك والهدف؛ " +
+                    "الخط المستقيم تقريبي"
+        }
+        DiagLog.log(
+            context,
+            "route: found=${result != null} layers=${effective.size}",
+        )
+    }
+
     /** Screen tap -> plane coords (undo 3D tilt) -> drawing. */
     fun screenToPlane(offset: Offset): Offset {
         if (!tilt3d || canvasW <= 1f || canvasH <= 1f) return offset
@@ -2155,7 +2424,7 @@ private fun App() {
             Mode.DISTANCE, Mode.AREA -> measurePts.add(p)
             Mode.EXTRACT -> {
                 extracted.add(ExtractedPoint("P${extracted.size + 1}", p))
-                saveState()
+                markDirty()
             }
             Mode.CALIBRATE -> {
                 val slot = calDrawing.indexOfFirst { it == null }
@@ -2716,7 +2985,27 @@ private fun App() {
                 if (stake != null) {
                     val tp = sp(stake.x, stake.y)
                     val gp = gpsDrawingPt
-                    if (gp != null && calibration != null) {
+                    val route = roadRoute
+                    if (route != null && route.points.size >= 2) {
+                        // Walking route along road lines (v0.5.0).
+                        val path = Path()
+                        route.points.forEachIndexed { idx, pt ->
+                            val q = sp(pt.x, pt.y)
+                            if (idx == 0) path.moveTo(q.x, q.y)
+                            else path.lineTo(q.x, q.y)
+                        }
+                        drawPath(path, Amber, style = Stroke(width = 6f))
+                        drawPath(
+                            path, Color.White,
+                            style = Stroke(
+                                width = 2f,
+                                pathEffect = androidx.compose.ui.graphics
+                                    .PathEffect.dashPathEffect(
+                                        floatArrayOf(18f, 14f),
+                                    ),
+                            ),
+                        )
+                    } else if (gp != null && calibration != null) {
                         val gq = sp(gp.x, gp.y)
                         drawLine(
                             Amber, gq, tp, strokeWidth = 5f,
@@ -3262,10 +3551,26 @@ private fun App() {
             // Search panel: plot number / text / layer.
             if (showSearch) {
                 val vec = drawing?.vector
+                // Scope: plot-number layer only, chosen layers,
+                // or all. Exact defaults on for pure numbers so
+                // "30" stops matching 300/130 (v0.5.0 report).
+                val scopeLayers: Set<String>? = when {
+                    searchScopePlotOnly && plotLayer != null ->
+                        setOf(plotLayer!!)
+                    searchLayers.isNotEmpty() -> searchLayers.toSet()
+                    else -> null
+                }
+                val exactSearch = searchExactOverride
+                    ?: isPureNumberQuery(searchQuery)
                 val results = if (vec == null) {
                     emptyList()
                 } else {
-                    searchEntities(vec.entities, searchQuery)
+                    searchEntities(
+                        vec.entities, searchQuery,
+                        layers = scopeLayers,
+                        exact = exactSearch,
+                        displayNames = layerDisplayNames,
+                    )
                 }
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter)
@@ -3290,6 +3595,88 @@ private fun App() {
                                 contentDescription = "خانة البحث في اللوحة"
                             },
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Chip(
+                            "كل الطبقات",
+                            selected = scopeLayers == null,
+                        ) {
+                            searchScopePlotOnly = false
+                            searchLayers.clear()
+                            markDirty()
+                        }
+                        if (plotLayer != null) {
+                            Chip(
+                                "طبقة ${layerLabel(plotLayer!!)} بس",
+                                selected = searchScopePlotOnly,
+                            ) {
+                                searchScopePlotOnly = !searchScopePlotOnly
+                                markDirty()
+                            }
+                        }
+                        Chip(
+                            "اختر طبقات البحث" +
+                                if (searchLayers.isNotEmpty()) {
+                                    " (${searchLayers.size})"
+                                } else {
+                                    ""
+                                },
+                            selected = showSearchLayers,
+                        ) { showSearchLayers = !showSearchLayers }
+                        Chip(
+                            "مطابقة تامة",
+                            selected = exactSearch,
+                        ) {
+                            searchExactOverride = !exactSearch
+                        }
+                    }
+                    if (plotLayer == null) {
+                        Text(
+                            "علّم طبقة أرقام القطع/المباني من «طبقات» " +
+                                "(زر «رقم قطعة/مبنى») عشان البحث يقتصر عليها.",
+                            fontSize = 12.sp, color = Muted,
+                        )
+                    }
+                    if (showSearchLayers && vec != null) {
+                        val textLayerNames = remember(vec) {
+                            vec.entities
+                                .filter { it.text != null }
+                                .map { it.layer }.toSet()
+                        }
+                        val textLayers = vec.layers
+                            .filter { it.name in textLayerNames }
+                        Column(
+                            modifier = Modifier.heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            textLayers.forEach { layer ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        checked = layer.name in searchLayers,
+                                        onCheckedChange = { checked ->
+                                            if (checked) {
+                                                searchLayers.add(layer.name)
+                                                searchScopePlotOnly = false
+                                            } else {
+                                                searchLayers.remove(layer.name)
+                                            }
+                                            markDirty()
+                                        },
+                                    )
+                                    Text(
+                                        layerLabel(layer.name),
+                                        fontSize = 13.sp, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                     when {
                         vec == null -> Text(
                             "افتح لوحة DWG/DXF الأول عشان تبحث فيها",
@@ -3300,7 +3687,7 @@ private fun App() {
                             fontSize = 13.sp, color = Muted,
                         )
                         results.isEmpty() -> Text(
-                            "مفيش نتيجة مطابقة؛ جرّب الرقم بس أو جزء من النص",
+                            "مفيش نتيجة مطابقة في نطاق البحث الحالي؛ جرّب تقفل «مطابقة تامة» أو توسّع الطبقات",
                             fontSize = 13.sp, color = Amber,
                         )
                         else -> Column(
@@ -3343,7 +3730,7 @@ private fun App() {
                                     Text(
                                         (e.text?.takeIf { it.isNotBlank() }
                                             ?: entityTypeArabic(e)) +
-                                            " — طبقة ${e.layer}",
+                                            " — طبقة ${layerLabel(e.layer)}",
                                         fontSize = 14.sp, color = Pale,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -3389,8 +3776,33 @@ private fun App() {
                                 calibration!!.scale()
                             "$side • انحراف %.1f م".format(devM)
                         }
-                        "🎯 $stakeLabel: باقي $distText • اتجاه " +
-                            "%.0f° • $devText".format(g.bearingDeg)
+                        val route = roadRoute
+                        if (route != null) {
+                            val routeM = route.lengthUnits *
+                                calibration!!.scale()
+                            val routeText = if (routeM >= 1000) {
+                                "%.2f كم".format(routeM / 1000)
+                            } else {
+                                "%.0f م".format(routeM)
+                            }
+                            val turnText = route.nextTurnDistanceUnits
+                                ?.let { td ->
+                                    val side = when (route.nextTurnDirection) {
+                                        1 -> "يمين"
+                                        -1 -> "شمال"
+                                        else -> "على طول"
+                                    }
+                                    " • بعد %.0f م $side"
+                                        .format(td * calibration!!.scale())
+                                } ?: ""
+                            "🎯 $stakeLabel: على الطريق باقي $routeText" +
+                                "$turnText" +
+                                (roadRouteNote?.let { " • $it" } ?: "")
+                        } else {
+                            "🎯 $stakeLabel: باقي $distText • اتجاه " +
+                                "%.0f° • $devText".format(g.bearingDeg) +
+                                (roadRouteNote?.let { " • $it" } ?: "")
+                        }
                     }
                 }
                 Row(
@@ -3474,7 +3886,7 @@ private fun App() {
                         fontWeight = FontWeight.Bold, fontSize = 16.sp,
                     )
                     Text(
-                        "الطبقة (Layer): ${pickedEntity.layer} — " +
+                        "الطبقة (Layer): ${layerLabel(pickedEntity.layer)} — " +
                             if (layerShown) "ظاهرة" else "مخفية",
                         fontSize = 14.sp, color = Pale,
                     )
@@ -3516,14 +3928,14 @@ private fun App() {
                         if (isHidden) {
                             Chip("استرجاع العنصر") {
                                 hiddenEntities.remove(idx)
-                                saveState()
+                                markDirty()
                                 toast("رجع العنصر للعرض")
                                 DiagLog.log(context, "pick: restore-one")
                             }
                         } else {
                             Chip("حذف العنصر من العرض") {
                                 hiddenEntities.add(idx)
-                                saveState()
+                                markDirty()
                                 toast("اتحذف العنصر من العرض؛ ملفك الأصلي ما اتعدلش")
                                 DiagLog.log(context, "pick: hide-element")
                             }
@@ -3531,7 +3943,7 @@ private fun App() {
                         if (hiddenEntities.isNotEmpty()) {
                             Chip("إظهار الكل (${hiddenEntities.size})") {
                                 hiddenEntities.clear()
-                                saveState()
+                                markDirty()
                                 toast("رجعت كل العناصر المحذوفة من العرض")
                                 DiagLog.log(context, "pick: restore-all")
                             }
@@ -3547,7 +3959,7 @@ private fun App() {
                             pickedIndex = null
                             DiagLog.log(context, "stakeout: target set")
                             toast(
-                                "هدف التوجيه اتحدد: امشِ على الخط الأصفر، " +
+                                "هدف التوجيه اتحدد: امشِ على مسار الطريق الأصفر، " +
                                     "والمسافة والاتجاه تحت. دقة GPS 3–10م، " +
                                     "مش توقيع مساحي",
                             )
@@ -3616,10 +4028,10 @@ private fun App() {
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Chip("عينة", enabled = !busy) { openSample() }
+                        Chip("عينة", enabled = !busy) { guardUnsaved { openSample() } }
                         if (lastDrawingUri != null) {
                             Chip("آخر لوحة", enabled = !busy) {
-                                openUri(Uri.parse(lastDrawingUri))
+                                guardUnsaved { openUri(Uri.parse(lastDrawingUri)) }
                             }
                         }
                     }
@@ -3663,42 +4075,142 @@ private fun App() {
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
+                        Text(
+                            "سمِّ أي طبقة باسم مفهوم، وعلّم طبقة أرقام " +
+                                "القطع/المباني وطبقات الطرق للتوجيه. " +
+                                "الأسماء للعرض بس؛ ملفك الأصلي ما بيتعدلش.",
+                            fontSize = 12.sp, color = Muted,
+                        )
+                        if (roadLayers.isEmpty()) {
+                            val suggested = remember(vector) {
+                                suggestRoadLayers(vector.entities)
+                            }
+                            if (suggested.isNotEmpty()) {
+                                Text(
+                                    "طبقات مرشحة للطرق (دوس عليها لتعليمها):",
+                                    fontSize = 12.sp, color = Muted,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    suggested.forEach { name ->
+                                        Chip(layerLabel(name)) {
+                                            roadLayers.add(name)
+                                            roadGraphCache.key = null
+                                            markDirty()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (stateDirty) {
+                            Chip("حفظ التغييرات", selected = true) {
+                                saveState()
+                                toast("اتحفظت تغييرات اللوحة")
+                                DiagLog.log(context, "state: saved-manual")
+                            }
+                        }
                         val matchingLayers = vector.layers
-                            .filter { it.name.contains(layerSearch, ignoreCase = true) }
+                            .filter {
+                                it.name.contains(layerSearch, ignoreCase = true) ||
+                                    layerLabel(it.name)
+                                        .contains(layerSearch, ignoreCase = true)
+                            }
                         Column(
                             modifier = Modifier.weight(1f)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             matchingLayers.take(layerLimit).forEach { layer ->
-                                Row(
+                                Column(
                                     modifier = Modifier.fillMaxWidth()
                                         .background(
                                             Color(0xFF102A40),
                                             RoundedCornerShape(12.dp),
                                         )
-                                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        layer.name,
-                                        modifier = Modifier.weight(1f),
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    androidx.compose.material3.Switch(
-                                        checked = layerVisible[layer.name] != false,
-                                        onCheckedChange = {
-                                            layerVisible[layer.name] = it
-                                        },
-                                        colors = androidx.compose.material3.SwitchDefaults.colors(
-                                            checkedTrackColor = Teal,
-                                            checkedThumbColor = Color.White,
-                                            uncheckedTrackColor = Color(0xFF33506B),
-                                            uncheckedThumbColor = Pale,
-                                        ),
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                layerLabel(layer.name),
+                                                fontSize = 15.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (layerLabel(layer.name) != layer.name) {
+                                                Text(
+                                                    "الأصلية: ${layer.name}",
+                                                    fontSize = 11.sp, color = Muted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        androidx.compose.material3.Switch(
+                                            checked = layerVisible[layer.name] != false,
+                                            onCheckedChange = {
+                                                layerVisible[layer.name] = it
+                                            },
+                                            colors = androidx.compose.material3.SwitchDefaults.colors(
+                                                checkedTrackColor = Teal,
+                                                checkedThumbColor = Color.White,
+                                                uncheckedTrackColor = Color(0xFF33506B),
+                                                uncheckedThumbColor = Pale,
+                                            ),
+                                        )
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Chip("تسمية", desc = "تسمية طبقة ${layer.name}") {
+                                            renameLayerTarget = layer.name
+                                            renameLayerText =
+                                                layerDisplayNames[layer.name] ?: ""
+                                        }
+                                        Chip(
+                                            "رقم قطعة/مبنى",
+                                            selected = plotLayer == layer.name,
+                                            desc = "طبقة أرقام ${layer.name}",
+                                        ) {
+                                            plotLayer =
+                                                if (plotLayer == layer.name) {
+                                                    null
+                                                } else {
+                                                    layer.name
+                                                }
+                                            if (plotLayer != null) {
+                                                searchScopePlotOnly = true
+                                            }
+                                            markDirty()
+                                            DiagLog.log(
+                                                context,
+                                                "layer: plot-layer set=${plotLayer != null}",
+                                            )
+                                        }
+                                        Chip(
+                                            "طريق",
+                                            selected = layer.name in roadLayers,
+                                            desc = "طبقة طريق ${layer.name}",
+                                        ) {
+                                            if (layer.name in roadLayers) {
+                                                roadLayers.remove(layer.name)
+                                            } else {
+                                                roadLayers.add(layer.name)
+                                            }
+                                            roadGraphCache.key = null
+                                            markDirty()
+                                            DiagLog.log(
+                                                context,
+                                                "layer: road-layers=${roadLayers.size}",
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             if (matchingLayers.size > layerLimit) {
@@ -3711,7 +4223,7 @@ private fun App() {
                         if (hiddenEntities.isNotEmpty()) {
                             Chip("إظهار العناصر المحذوفة (${hiddenEntities.size})") {
                                 hiddenEntities.clear()
-                                saveState()
+                                markDirty()
                                 toast("رجعت كل العناصر المحذوفة من العرض")
                                 DiagLog.log(context, "pick: restore-all")
                             }
@@ -3763,10 +4275,10 @@ private fun App() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Chip("عينة", enabled = !busy) { openSample() }
+                        Chip("عينة", enabled = !busy) { guardUnsaved { openSample() } }
                         if (lastDrawingUri != null && drawing == null) {
                             Chip("آخر لوحة", enabled = !busy) {
-                                openUri(Uri.parse(lastDrawingUri))
+                                guardUnsaved { openUri(Uri.parse(lastDrawingUri)) }
                             }
                         }
                         Chip("ملاءمة الشاشة") { drawing?.let { fitView(it, userAction = true) } }
@@ -4048,7 +4560,7 @@ private fun App() {
                             "calibration: reset source=" +
                                 if (calibration != null) "auto-redbelt" else "none",
                         )
-                        saveState()
+                        markDirty()
                         toast(
                             if (calibration != null) {
                                 "اتمسحت المعايرة القديمة واتربطت اللوحة تلقائيًا"
@@ -4135,8 +4647,8 @@ private fun App() {
                                 calibrationNote =
                                     "معايرة 3 نقط محفوظة (مقياس ${"%.3f".format(cal.scale())} م/وحدة). " +
                                         "الخطأ الصفري رياضي ولا يقيس الجودة؛ تحقق بنقطة رابعة معلومة."
-                                saveState()
-                                toast("اتحفظت المعايرة على الجهاز")
+                                markDirty()
+                                toast("اتطبقت المعايرة؛ هتتسأل عن الحفظ قبل القفل")
                             }
                         }
                     },
@@ -4178,8 +4690,8 @@ private fun App() {
                                     calibration = cal
                                     calibrationNote =
                                         "ربط حزام أحمر بإزاحة E=$e N=$n (يحتاج نقطة تحقق)"
-                                    saveState()
-                                    toast("اتحفظ الربط على الجهاز")
+                                    markDirty()
+                                    toast("اتطبق الربط؛ هتتسأل عن الحفظ قبل القفل")
                                 }
                             }
                         },
@@ -4204,7 +4716,7 @@ private fun App() {
                     OutlinedButton(
                         onClick = {
                             extracted.clear()
-                            saveState()
+                            markDirty()
                         },
                     ) { Text("مسح النقط") }
                 }
@@ -4238,8 +4750,8 @@ private fun App() {
                                     ),
                                 )
                                 checkpointLabel = ""
-                                saveState()
-                                toast("اتسجلت نقطة التحقق على الجهاز")
+                                markDirty()
+                                toast("اتسجلت نقطة التحقق؛ هتتسأل عن الحفظ قبل القفل")
                             }
                         },
                     ) { Text("سجّل") }

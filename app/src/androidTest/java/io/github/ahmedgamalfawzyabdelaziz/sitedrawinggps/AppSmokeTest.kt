@@ -2301,4 +2301,115 @@ class AppSmokeTest {
             Thread.sleep(800)
         }
     }
+
+    @Test
+    fun renameLayerPlotSearchAndSavePrompt() {
+        // v0.5.0 same case: cryptic number layer renamed,
+        // marked plot layer, exact search "1" must not return
+        // "12"; back with unsaved changes asks to save.
+        val device = UiDevice.getInstance(
+            InstrumentationRegistry.getInstrumentation(),
+        )
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
+            openSample(device)
+            device.findObject(By.desc("الطبقات"))?.click()
+            Thread.sleep(900)
+            val rename = device.wait(
+                Until.findObject(By.desc("تسمية طبقة NOTES")), 5_000,
+            )
+            assertTrue("rename chip missing", rename != null)
+            device.click(
+                rename.visibleBounds.centerX(), rename.visibleBounds.centerY(),
+            )
+            Thread.sleep(900)
+            val nameField = device.wait(
+                Until.findObject(By.desc("خانة اسم الطبقة الجديد")), 5_000,
+            )
+            assertTrue("rename field missing", nameField != null)
+            nameField.click()
+            Thread.sleep(500)
+            // ASCII name keeps shell input reliable; Arabic
+            // display names are unit-tested in core search.
+            device.executeShellCommand("input text BuildingNumber")
+            Thread.sleep(700)
+            device.findObject(By.text("حفظ الاسم"))?.click()
+            Thread.sleep(900)
+            assertTrue(
+                "renamed layer not shown",
+                device.wait(
+                    Until.hasObject(By.textContains("BuildingNumber")),
+                    5_000,
+                ),
+            )
+            val plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+            assertTrue("plot chip missing", plotChip != null)
+            device.click(
+                plotChip.visibleBounds.centerX(),
+                plotChip.visibleBounds.centerY(),
+            )
+            Thread.sleep(700)
+            val roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+            if (roadChip != null) {
+                device.click(
+                    roadChip.visibleBounds.centerX(),
+                    roadChip.visibleBounds.centerY(),
+                )
+                Thread.sleep(700)
+            }
+            device.findObject(By.text("إغلاق"))?.click()
+            Thread.sleep(700)
+            // Search exact "1" inside plot layer only.
+            val rail = device.wait(
+                Until.findObject(By.desc("بحث في اللوحة")), 5_000,
+            )
+            assertTrue("search rail missing", rail != null)
+            device.click(rail.visibleBounds.centerX(), rail.visibleBounds.centerY())
+            Thread.sleep(900)
+            val field = device.wait(
+                Until.findObject(By.desc("خانة البحث في اللوحة")), 5_000,
+            )
+            assertTrue("search field missing", field != null)
+            field.click()
+            Thread.sleep(500)
+            device.executeShellCommand("input text 1")
+            Thread.sleep(1_200)
+            assertTrue(
+                "exact plot result missing",
+                device.wait(
+                    Until.hasObject(By.textContains("1 — طبقة BuildingNumber")),
+                    5_000,
+                ),
+            )
+            assertTrue(
+                "similar number leaked into exact search",
+                device.findObject(By.textContains("12 — طبقة")) == null,
+            )
+            shot(scenario, "plot-search-exact.png")
+            device.findObject(By.text("إغلاق البحث"))?.click()
+            Thread.sleep(700)
+            // Unsaved renames: back must ask, cancel keeps app.
+            device.pressBack()
+            Thread.sleep(900)
+            assertTrue(
+                "save prompt missing",
+                device.wait(
+                    Until.hasObject(By.textContains("حفظ التغييرات")),
+                    5_000,
+                ),
+            )
+            shot(scenario, "save-prompt.png")
+            device.findObject(By.text("إلغاء"))?.click()
+            Thread.sleep(700)
+            // Save explicitly from layers panel.
+            device.findObject(By.desc("الطبقات"))?.click()
+            Thread.sleep(900)
+            val saveChip = device.wait(
+                Until.findObject(By.text("حفظ التغييرات")), 5_000,
+            )
+            assertTrue("save chip missing", saveChip != null)
+            saveChip.click()
+            Thread.sleep(700)
+        }
+    }
 }

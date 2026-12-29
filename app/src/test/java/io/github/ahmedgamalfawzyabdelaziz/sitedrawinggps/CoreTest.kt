@@ -43,6 +43,11 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomogra
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.twistDeltaDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeSearchText
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.searchEntities
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isPureNumberQuery
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.buildRoadGraph
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.findRoute
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.roadLayersByName
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.suggestRoadLayers
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
@@ -1329,6 +1334,97 @@ class CoreTest {
         assertEquals(listOf(3), searchEntities(entities, "roads"))
         assertEquals(emptyList<Int>(), searchEntities(entities, "999"))
         assertEquals("قطعه 12", normalizeSearchText("قطعة ١٢"))
+    }
+
+    @Test
+    fun searchRestrictedToPlotLayerExactNumber() {
+        // v0.5.0 phone case: plot-number layer has a cryptic
+        // name; searching "30" matched every similar number
+        // anywhere. Restricted + exact returns only the plot.
+        val entities = listOf(
+            Entity("text", "T", listOf(Pt(0.0, 0.0)), text = "30"),
+            Entity("text", "T", listOf(Pt(10.0, 0.0)), text = "300"),
+            Entity("text", "NOTES", listOf(Pt(20.0, 0.0)), text = "30"),
+            Entity("text", "NOTES", listOf(Pt(30.0, 0.0)), text = "130"),
+        )
+        assertTrue(isPureNumberQuery("٣٠"))
+        assertTrue(!isPureNumberQuery("قطعة 30"))
+        // Exact + plot layer only: the one true plot number.
+        assertEquals(
+            listOf(0),
+            searchEntities(entities, "30", layers = setOf("T"), exact = true),
+        )
+        // Layer restriction alone still allows prefix matches.
+        assertEquals(
+            listOf(0, 1),
+            searchEntities(entities, "30", layers = setOf("T")),
+        )
+        // Exact alone: exact text anywhere, no similars.
+        assertEquals(
+            listOf(0, 2),
+            searchEntities(entities, "30", exact = true),
+        )
+        // Renamed layer found by its display name.
+        assertEquals(
+            listOf(0, 1),
+            searchEntities(
+                entities, "رقم مبنى",
+                displayNames = mapOf("T" to "رقم مبنى"),
+            ),
+        )
+    }
+
+    @Test
+    fun roadRouteGoesAroundBlocksNotThrough() {
+        // U-shaped road around a block: straight line would cut
+        // through; route must follow the U.
+        fun line(layer: String, vararg pts: Pair<Double, Double>) =
+            Entity("line", layer, pts.map { Pt(it.first, it.second) })
+        val entities = listOf(
+            line("ROADS", 0.0 to 0.0, 100.0 to 0.0),
+            line("ROADS", 100.0 to 0.0, 100.0 to 100.0),
+            line("ROADS", 100.0 to 100.0, 0.0 to 100.0),
+            // Crossing road joins mid-segment (intersection split).
+            line("ROADS", 50.0 to -50.0, 50.0 to 0.0),
+            line("BUILDINGS", 0.0 to 0.0, 0.0 to 100.0),
+        )
+        val graph = buildRoadGraph(entities, setOf("ROADS"), snapTol = 1.0)
+        val route = findRoute(graph, Pt(0.0, 0.0), Pt(0.0, 100.0))
+        assertTrue(route != null)
+        route!!
+        // Along roads: 100 + 100 + 100, not the 100 straight cut.
+        assertEquals(300.0, route.lengthUnits, 1.0)
+        assertEquals(100.0, route.straightUnits, 0.01)
+        assertTrue(route.points.any { it.x > 99.0 })
+        // First turn: left at the far corner after 100 units.
+        assertEquals(100.0, route.nextTurnDistanceUnits!!, 1.0)
+        assertEquals(-1, route.nextTurnDirection)
+        // Crossing segment connects: from south stub to top road.
+        val viaCross = findRoute(graph, Pt(50.0, -50.0), Pt(100.0, 100.0))
+        assertTrue(viaCross != null)
+        assertEquals(200.0, viaCross!!.lengthUnits, 1.0)
+        // Road-layer suggestion: name hint first.
+        assertEquals(
+            listOf("ROADS"),
+            roadLayersByName(listOf("BUILDINGS", "ROADS", "T")),
+        )
+        assertEquals("ROADS", suggestRoadLayers(entities).first())
+    }
+
+    @Test
+    fun roadRouteDisconnectedFallsBackNull() {
+        fun line(vararg pts: Pair<Double, Double>) =
+            Entity("line", "ROADS", pts.map { Pt(it.first, it.second) })
+        val entities = listOf(
+            line(0.0 to 0.0, 50.0 to 0.0),
+            line(200.0 to 200.0, 260.0 to 200.0),
+        )
+        val graph = buildRoadGraph(entities, setOf("ROADS"), snapTol = 1.0)
+        // No connected road path: null, caller says so plainly.
+        assertEquals(null, findRoute(graph, Pt(0.0, 0.0), Pt(260.0, 200.0)))
+        // Empty layer choice: empty graph, null route.
+        val empty = buildRoadGraph(entities, emptySet(), snapTol = 1.0)
+        assertEquals(null, findRoute(empty, Pt(0.0, 0.0), Pt(50.0, 0.0)))
     }
 
     @Test

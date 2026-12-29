@@ -36,34 +36,56 @@ fun normalizeSearchText(raw: String): String {
     return sb.toString().replace(Regex(" +"), " ").trim()
 }
 
+/** True when the query is only digits (any digit script). */
+fun isPureNumberQuery(query: String): Boolean {
+    val q = normalizeSearchText(query)
+    return q.isNotEmpty() && q.all { it.isDigit() }
+}
+
 /**
  * Indices of entities matching [query], best first: exact text,
  * then prefix, then substring; layer-name matches last. Text
  * entities only for text match (a plot number lives in TEXT),
  * any entity for layer match. Capped at [limit].
+ *
+ * v0.5.0 (phone report: searching a plot number matched every
+ * similar written number): [layers] restricts the search to
+ * the chosen layer(s) — e.g. only the plot/building-number
+ * layer — and [exact] requires the whole text to equal the
+ * query, so "30" no longer returns 300/130. [displayNames]
+ * lets a renamed layer be found by its new name too.
  */
 fun searchEntities(
     entities: List<Entity>,
     query: String,
     limit: Int = 50,
+    layers: Set<String>? = null,
+    exact: Boolean = false,
+    displayNames: Map<String, String> = emptyMap(),
 ): List<Int> {
     val q = normalizeSearchText(query)
     if (q.isEmpty()) return emptyList()
     val scored = ArrayList<Pair<Int, Int>>()
     entities.forEachIndexed { i, e ->
+        if (layers != null && e.layer !in layers) return@forEachIndexed
         var score = -1
         val text = e.text
         if (text != null) {
             val t = normalizeSearchText(text)
             score = when {
                 t == q -> 0
+                exact -> -1
                 t.startsWith(q) -> 1
                 t.contains(q) -> 2
                 else -> -1
             }
         }
-        if (score < 0 && normalizeSearchText(e.layer).contains(q)) {
-            score = 3
+        if (score < 0 && !exact) {
+            val layerHit = normalizeSearchText(e.layer).contains(q) ||
+                displayNames[e.layer]?.let {
+                    normalizeSearchText(it).contains(q)
+                } == true
+            if (layerHit) score = 3
         }
         if (score >= 0) scored.add(score to i)
     }
