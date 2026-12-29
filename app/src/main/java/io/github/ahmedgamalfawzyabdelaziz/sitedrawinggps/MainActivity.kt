@@ -138,7 +138,9 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.sha256Hex
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.pickEntity
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.applyHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ExtrusionScreen
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.extrusionCandidates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.planExtrusions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeRotDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltInverseHomography
@@ -2875,56 +2877,58 @@ private fun App() {
                     // far-to-near so nearer blocks overlap right.
                     val vec = d.vector
                     if (extrude3d && vec != null) {
-                        data class Block(
-                            val base: List<Offset>,
-                            val heightPx: Float,
-                            val cy: Float,
-                        )
-                        val blocks = ArrayList<Block>()
+                        // planExtrusions (core, unit-tested) owns
+                        // zoom behaviour: proportional height with
+                        // a relative cap, nested/duplicate
+                        // suppression, screen-sized shapes flat,
+                        // far-to-near paint order (v0.4.1: blocks
+                        // broke into each other on zoom-in).
+                        val screens = ArrayList<ExtrusionScreen>()
                         for (ex in extrusions) {
                             if (ex.entityIndex in hiddenEntities) continue
                             val e = vec.entities[ex.entityIndex]
                             if (layerVisible[e.layer] == false) continue
                             val base = e.points.map { pt ->
                                 val plane = sp(pt.x, pt.y)
-                                val q = applyHomography(
+                                applyHomography(
                                     tiltM,
                                     plane.x.toDouble(), plane.y.toDouble(),
                                 )
-                                Offset(q.x.toFloat(), q.y.toFloat())
                             }
-                            val minX = base.minOf { it.x }
-                            val maxX = base.maxOf { it.x }
-                            val minY = base.minOf { it.y }
-                            val maxY = base.maxOf { it.y }
-                            if (maxX < 0f || minX > size.width ||
-                                maxY < 0f || minY > size.height
-                            ) {
-                                continue
-                            }
-                            if (maxX - minX < 16f) continue
-                            val heightPx = (ex.heightUnits * viewScale * 0.5)
-                                .toFloat().coerceIn(5f, 150f)
-                            blocks.add(
-                                Block(base, heightPx, (minY + maxY) / 2f),
+                            screens.add(
+                                ExtrusionScreen(
+                                    ex.entityIndex, base, ex.heightUnits,
+                                ),
                             )
-                            if (blocks.size >= 600) break
                         }
-                        blocks.sortBy { it.cy }
-                        for (b in blocks.take(250)) {
-                            val top = b.base.map {
-                                Offset(it.x, it.y - b.heightPx)
+                        val blocks = planExtrusions(
+                            screens, viewScale,
+                            size.width.toDouble(), size.height.toDouble(),
+                        )
+                        for (b in blocks) {
+                            val base = b.base.map {
+                                Offset(it.x.toFloat(), it.y.toFloat())
                             }
-                            for (i in b.base.indices) {
-                                val j = (i + 1) % b.base.size
+                            val top = base.map {
+                                Offset(it.x, it.y - b.heightPx.toFloat())
+                            }
+                            val cy = base.map { it.y }.average().toFloat()
+                            for (i in base.indices) {
+                                val j = (i + 1) % base.size
+                                // Front faces only: back walls
+                                // painted over the roof were half
+                                // the zoomed-in mess.
+                                if ((base[i].y + base[j].y) / 2f < cy) {
+                                    continue
+                                }
                                 val side = Path().apply {
-                                    moveTo(b.base[i].x, b.base[i].y)
-                                    lineTo(b.base[j].x, b.base[j].y)
+                                    moveTo(base[i].x, base[i].y)
+                                    lineTo(base[j].x, base[j].y)
                                     lineTo(top[j].x, top[j].y)
                                     lineTo(top[i].x, top[i].y)
                                     close()
                                 }
-                                drawPath(side, Color(0xB30B3049))
+                                drawPath(side, Color(0xD90B3049))
                             }
                             val roof = Path().apply {
                                 top.forEachIndexed { i, o ->
@@ -2933,9 +2937,9 @@ private fun App() {
                                 }
                                 close()
                             }
-                            drawPath(roof, Color(0xB3145A72))
+                            drawPath(roof, Color(0xE6145A72))
                             drawPath(
-                                roof, Color(0xAA22D3EE),
+                                roof, Color(0xCC22D3EE),
                                 style = Stroke(width = 1.5f),
                             )
                         }

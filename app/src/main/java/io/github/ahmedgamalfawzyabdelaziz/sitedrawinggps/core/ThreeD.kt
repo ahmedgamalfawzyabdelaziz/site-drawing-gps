@@ -181,9 +181,114 @@ fun extrusionCandidates(
         ) {
             return@forEachIndexed
         }
-        val height = (sqrt(area) * 0.16).coerceIn(1.0, 60.0)
+        // Tiny closed details (fixtures, symbols) extruded at
+        // zoom become noise stacked inside real footprints.
+        if (area < 25.0) return@forEachIndexed
+        val height = (sqrt(area) * 0.16).coerceIn(1.0, 30.0)
         out.add(Extrusion(i, height))
     }
     out.sortByDescending { it.heightUnits }
     return if (out.size > maxCount) out.subList(0, maxCount) else out
+}
+
+/** A footprint already projected to screen (tilt applied). */
+data class ExtrusionScreen(
+    val entityIndex: Int,
+    val base: List<Pt>,
+    val heightUnits: Double,
+)
+
+/** One block cleared to paint, far-to-near order. */
+data class ExtrusionBlock(
+    val entityIndex: Int,
+    val base: List<Pt>,
+    val heightPx: Double,
+    val centreY: Double,
+)
+
+/**
+ * Decide which footprints actually extrude at this zoom
+ * (v0.4.1 phone report: zooming in a little made blocks break
+ * into each other). Causes fixed here, all in screen space:
+ * - every nested closed shape (plot + building + rooms) was
+ *   extruded translucently on top of the others;
+ * - height had a 5px floor / 150px cap, so it stopped being
+ *   proportional to the footprint as zoom changed;
+ * - shapes bigger than the screen still extruded, their walls
+ *   burying the view when zoomed inside them;
+ * - the per-frame cap kept the FARTHEST blocks after sorting.
+ * Height stays in world units (proportional to zoom) with a
+ * cap relative to the footprint and the screen, nested and
+ * near-duplicate footprints are suppressed keeping the
+ * largest, and painting order is far-to-near.
+ */
+fun planExtrusions(
+    items: List<ExtrusionScreen>,
+    viewScale: Double,
+    canvasW: Double,
+    canvasH: Double,
+    maxBlocks: Int = 60,
+): List<ExtrusionBlock> {
+    data class Cand(
+        val item: ExtrusionScreen,
+        val minX: Double, val maxX: Double,
+        val minY: Double, val maxY: Double,
+        val heightPx: Double,
+    ) {
+        val w get() = maxX - minX
+        val h get() = maxY - minY
+        val area get() = w * h
+        val cx get() = (minX + maxX) / 2.0
+        val cy get() = (minY + maxY) / 2.0
+    }
+    val cands = ArrayList<Cand>()
+    for (item in items) {
+        if (item.base.size < 3) continue
+        val minX = item.base.minOf { it.x }
+        val maxX = item.base.maxOf { it.x }
+        val minY = item.base.minOf { it.y }
+        val maxY = item.base.maxOf { it.y }
+        if (maxX < 0.0 || minX > canvasW ||
+            maxY < 0.0 || minY > canvasH
+        ) {
+            continue
+        }
+        val w = maxX - minX
+        val h = maxY - minY
+        // Too small to read as a block at this zoom, or so big
+        // the user is zoomed inside it: flat drawing only.
+        if (w < 36.0 || w > canvasW * 1.15 || h > canvasH * 1.15) {
+            continue
+        }
+        val rawHeight = item.heightUnits * viewScale * 0.5
+        val heightPx = min(
+            rawHeight,
+            min(canvasH * 0.22, w * 0.45 + 24.0),
+        )
+        if (heightPx < 3.0) continue
+        cands.add(Cand(item, minX, maxX, minY, maxY, heightPx))
+    }
+    // Largest first; suppress anything nested inside, or
+    // near-duplicating, an already accepted footprint.
+    cands.sortByDescending { it.area }
+    val accepted = ArrayList<Cand>()
+    for (c in cands) {
+        if (accepted.size >= maxBlocks) break
+        val suppressed = accepted.any { a ->
+            val nested = c.cx >= a.minX && c.cx <= a.maxX &&
+                c.cy >= a.minY && c.cy <= a.maxY &&
+                c.area < a.area * 0.85
+            val ix = max(0.0, min(c.maxX, a.maxX) - max(c.minX, a.minX))
+            val iy = max(0.0, min(c.maxY, a.maxY) - max(c.minY, a.minY))
+            val overlap = ix * iy
+            val dup = overlap > 0.6 * min(c.area, a.area)
+            nested || dup
+        }
+        if (!suppressed) accepted.add(c)
+    }
+    // Painter order: far (small screen Y) first, near last.
+    accepted.sortBy { it.cy }
+    return accepted.map {
+        ExtrusionBlock(it.item.entityIndex, it.item.base, it.heightPx, it.cy)
+    }
 }

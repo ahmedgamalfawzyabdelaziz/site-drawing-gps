@@ -2142,6 +2142,48 @@ class AppSmokeTest {
                 diag.exists() && diag.readText().contains("3d: on=true"),
             )
             shot(scenario, "tilt-3d.png")
+            // v0.4.1: zoom IN while extrusions are on (phone
+            // report: blocks broke into each other), screenshot,
+            // zoom back out, extrusions still alive.
+            fun pinch3d(from: Float, to: Float) {
+                val tp = android.os.SystemClock.uptimeMillis()
+                dispatch(
+                    android.view.MotionEvent.ACTION_DOWN,
+                    listOf(cx - from to cy), tp,
+                )
+                dispatch(
+                    android.view.MotionEvent.ACTION_POINTER_DOWN or
+                        (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    listOf(cx - from to cy, cx + from to cy), tp + 40,
+                )
+                for (step in 1..8) {
+                    val spread = from + (to - from) * step / 8f
+                    dispatch(
+                        android.view.MotionEvent.ACTION_MOVE,
+                        listOf(cx - spread to cy, cx + spread to cy),
+                        tp + 40 + step * 35L,
+                    )
+                    Thread.sleep(50)
+                }
+                dispatch(
+                    android.view.MotionEvent.ACTION_POINTER_UP or
+                        (1 shl android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                    listOf(cx - to to cy, cx + to to cy), tp + 400,
+                )
+                dispatch(
+                    android.view.MotionEvent.ACTION_UP,
+                    listOf(cx - to to cy), tp + 450,
+                )
+                Thread.sleep(900)
+            }
+            pinch3d(70f, 280f)
+            shot(scenario, "tilt-3d-zoom.png")
+            assertTrue(
+                "extrusion chip lost after 3D zoom-in",
+                device.findObject(By.textContains("المجسمات")) != null,
+            )
+            pinch3d(280f, 70f)
+            shot(scenario, "tilt-3d-zoom-out.png")
             // Pick under tilt: tap grid until an element card shows.
             device.findObject(By.desc("تحديد عنصر"))?.click()
             Thread.sleep(700)

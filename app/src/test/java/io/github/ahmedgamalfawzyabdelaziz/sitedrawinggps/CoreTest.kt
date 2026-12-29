@@ -33,7 +33,9 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.entityTypeArabic
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.smoothHeadingDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.applyHomography
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.ExtrusionScreen
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.extrusionCandidates
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.planExtrusions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.normalizeRotDeg
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltCorners
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.tiltHomography
@@ -1241,8 +1243,74 @@ class CoreTest {
         )
         assertEquals(1, cands.size)
         assertEquals(0, cands[0].entityIndex)
-        assertTrue(cands[0].heightUnits in 1.0..60.0)
+        assertTrue(cands[0].heightUnits in 1.0..30.0)
         assertEquals(400, extrusionCandidates(many).size)
+    }
+
+    @Test
+    fun extrusionPlanSurvivesZoomIn() {
+        fun rect(i: Int, x: Double, y: Double, w: Double, h: Double) =
+            ExtrusionScreen(
+                i,
+                listOf(
+                    Pt(x, y), Pt(x + w, y),
+                    Pt(x + w, y + h), Pt(x, y + h),
+                ),
+                10.0,
+            )
+        // Nested plot/building/room stack: only the largest
+        // extrudes, the rest stay flat lines (v0.4.1 report).
+        val nested = planExtrusions(
+            listOf(
+                rect(0, 100.0, 100.0, 400.0, 300.0),
+                rect(1, 150.0, 150.0, 300.0, 200.0),
+                rect(2, 200.0, 200.0, 100.0, 80.0),
+            ),
+            viewScale = 2.0, canvasW = 1080.0, canvasH = 2000.0,
+        )
+        assertEquals(listOf(0), nested.map { it.entityIndex })
+        // Height is proportional to zoom, then relatively
+        // capped — never the old fixed 5..150px distortion.
+        val far = planExtrusions(
+            listOf(rect(0, 100.0, 100.0, 100.0, 80.0)),
+            1.0, 1080.0, 2000.0,
+        )
+        val near = planExtrusions(
+            listOf(rect(0, 100.0, 100.0, 200.0, 160.0)),
+            2.0, 1080.0, 2000.0,
+        )
+        assertEquals(5.0, far[0].heightPx, 0.001)
+        assertEquals(10.0, near[0].heightPx, 0.001)
+        val deep = planExtrusions(
+            listOf(rect(0, 0.0, 0.0, 900.0, 700.0)),
+            40.0, 1080.0, 2000.0,
+        )
+        assertTrue(deep[0].heightPx <= 2000.0 * 0.22)
+        // Zoomed inside a footprint bigger than the screen:
+        // flat, its walls must not bury the view.
+        assertTrue(
+            planExtrusions(
+                listOf(rect(0, -500.0, -500.0, 3000.0, 3000.0)),
+                40.0, 1080.0, 2000.0,
+            ).isEmpty(),
+        )
+        // Too small at this zoom: flat.
+        assertTrue(
+            planExtrusions(
+                listOf(rect(0, 100.0, 100.0, 10.0, 10.0)),
+                1.0, 1080.0, 2000.0,
+            ).isEmpty(),
+        )
+        // Painter order far-to-near, cap keeps largest.
+        val row = planExtrusions(
+            listOf(
+                rect(0, 100.0, 800.0, 100.0, 80.0),
+                rect(1, 100.0, 200.0, 100.0, 80.0),
+                rect(2, 100.0, 500.0, 100.0, 80.0),
+            ),
+            2.0, 1080.0, 2000.0,
+        )
+        assertEquals(listOf(1, 2, 0), row.map { it.entityIndex })
     }
 
     @Test
