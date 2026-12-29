@@ -1942,6 +1942,13 @@ class AppSmokeTest {
         val device = UiDevice.getInstance(
             InstrumentationRegistry.getInstrumentation(),
         )
+        // Isolate from earlier tests: autosaved draft state
+        // (v0.5.1) can carry hidden elements/renames for the
+        // sample into this test and empty the tap grid.
+        InstrumentationRegistry.getInstrumentation().targetContext
+            .filesDir.listFiles()
+            ?.filter { it.name.startsWith("drawing-") }
+            ?.forEach { it.delete() }
         ActivityScenario.launch(MainActivity::class.java).use {
             assertTrue(device.wait(Until.hasObject(By.text("افتح لوحة")), 10_000))
             openSample(device)
@@ -1968,6 +1975,25 @@ class AppSmokeTest {
                 rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
             )
             Thread.sleep(800)
+            if (device.findObject(
+                    By.textContains("الوضع: تحديد عنصر"),
+                ) == null
+            ) {
+                device.findObject(By.desc("تحديد عنصر"))?.let {
+                    device.click(
+                        it.visibleBounds.centerX(),
+                        it.visibleBounds.centerY(),
+                    )
+                }
+                Thread.sleep(800)
+            }
+            assertTrue(
+                "pick mode not active",
+                device.wait(
+                    Until.hasObject(By.textContains("الوضع: تحديد عنصر")),
+                    5_000,
+                ),
+            )
             // Fit first: a persisted manual rotation from an
             // earlier test can tilt the sample off the tap grid.
             device.findObject(By.desc("ملاءمة الشاشة"))?.let {
