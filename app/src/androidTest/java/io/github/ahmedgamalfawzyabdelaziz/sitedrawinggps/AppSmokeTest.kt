@@ -2407,6 +2407,17 @@ class AppSmokeTest {
             Thread.sleep(500)
             device.executeShellCommand("input text 1")
             Thread.sleep(1_200)
+            // Scope chips make the panel tall; result may sit
+            // below the fold/keyboard: scroll panel up.
+            repeat(3) {
+                if (device.findObject(
+                        By.textContains("1 — طبقة BuildingNumber"),
+                    ) == null
+                ) {
+                    device.swipe(400, 1100, 400, 500, 20)
+                    Thread.sleep(700)
+                }
+            }
             assertTrue(
                 "exact plot result missing",
                 device.wait(
