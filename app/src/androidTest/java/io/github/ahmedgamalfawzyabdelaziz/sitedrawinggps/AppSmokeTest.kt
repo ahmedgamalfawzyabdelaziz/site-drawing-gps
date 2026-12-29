@@ -2315,6 +2315,13 @@ class AppSmokeTest {
             openSample(device)
             device.findObject(By.desc("الطبقات"))?.click()
             Thread.sleep(900)
+            // Filter to the number layer so its chips are
+            // unambiguous among the other rows.
+            val layerField = device.findObject(By.text("ابحث عن طبقة"))
+            layerField?.click()
+            Thread.sleep(500)
+            device.executeShellCommand("input text NOTES")
+            Thread.sleep(900)
             val rename = device.wait(
                 Until.findObject(By.desc("تسمية طبقة NOTES")), 5_000,
             )
@@ -2342,30 +2349,12 @@ class AppSmokeTest {
                     5_000,
                 ),
             )
-            // The plot chip of the renamed row: nearest chip
-            // below the renamed layer label (scroll to reveal).
-            var plotChip: androidx.test.uiautomator.UiObject2? = null
-            repeat(6) {
+            var plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
+            repeat(5) {
                 if (plotChip == null) {
-                    val label = device.findObject(
-                        By.textContains("BuildingNumber"),
-                    )
-                    if (label != null) {
-                        plotChip = device
-                            .findObjects(By.text("رقم قطعة/مبنى"))
-                            .filter {
-                                it.visibleBounds.centerY() >
-                                    label.visibleBounds.centerY()
-                            }
-                            .minByOrNull {
-                                it.visibleBounds.centerY() -
-                                    label.visibleBounds.centerY()
-                            }
-                    }
-                    if (plotChip == null) {
-                        device.swipe(300, 1400, 300, 700, 20)
-                        Thread.sleep(700)
-                    }
+                    device.swipe(300, 1400, 300, 700, 20)
+                    Thread.sleep(700)
+                    plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
                 }
             }
             assertTrue("plot chip missing", plotChip != null)
@@ -2375,6 +2364,12 @@ class AppSmokeTest {
                 plotChip.visibleBounds.centerY(),
             )
             Thread.sleep(700)
+            // Re-filter to the roads layer for its chip.
+            device.findObject(By.text("NOTES"))?.click()
+            Thread.sleep(400)
+            repeat(5) { device.pressDelete() }
+            device.executeShellCommand("input text ROADS")
+            Thread.sleep(900)
             var roadChip = device.findObject(By.text("طريق"))
             repeat(5) {
                 if (roadChip == null) {
