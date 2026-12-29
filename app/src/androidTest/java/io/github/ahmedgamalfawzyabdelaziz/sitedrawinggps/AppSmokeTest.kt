@@ -1968,12 +1968,18 @@ class AppSmokeTest {
                 rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
             )
             Thread.sleep(800)
+            // Fit first: a persisted manual rotation from an
+            // earlier test can tilt the sample off the tap grid.
+            device.findObject(By.desc("ملاءمة الشاشة"))?.let {
+                device.click(it.visibleBounds.centerX(), it.visibleBounds.centerY())
+            }
+            Thread.sleep(800)
             // Tap a grid over the fitted sample until an element
             // is picked (plots/roads/text cover most of it).
             val w = device.displayWidth
             val h = device.displayHeight
             var picked = false
-            outer@ for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f)) {
+            outer@ for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f, 0.25f, 0.80f)) {
                 for (fx in listOf(0.55f, 0.45f, 0.65f, 0.35f, 0.75f)) {
                     // input tap: a short tap the gesture detector
                     // accepts (<400ms, no move); UiAutomator click
