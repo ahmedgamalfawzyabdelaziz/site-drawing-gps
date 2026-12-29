@@ -2342,14 +2342,31 @@ class AppSmokeTest {
                     5_000,
                 ),
             )
-            val plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+            // Row may sit below the fold after the rename
+            // dialog/keyboard: scroll the panel until found.
+            var plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+            repeat(5) {
+                if (plotChip == null) {
+                    device.swipe(300, 1400, 300, 700, 20)
+                    Thread.sleep(700)
+                    plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+                }
+            }
             assertTrue("plot chip missing", plotChip != null)
+            plotChip = plotChip!!
             device.click(
                 plotChip.visibleBounds.centerX(),
                 plotChip.visibleBounds.centerY(),
             )
             Thread.sleep(700)
-            val roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+            var roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+            repeat(5) {
+                if (roadChip == null) {
+                    device.swipe(300, 1400, 300, 700, 20)
+                    Thread.sleep(700)
+                    roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+                }
+            }
             if (roadChip != null) {
                 device.click(
                     roadChip.visibleBounds.centerX(),
