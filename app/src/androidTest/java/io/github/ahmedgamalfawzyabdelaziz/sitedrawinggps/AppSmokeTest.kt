@@ -2418,8 +2418,11 @@ class AppSmokeTest {
                     Thread.sleep(700)
                 }
             }
+            shot(scenario, "plot-search-debug.png")
+            val visibleTexts = device.findObjects(By.textContains("طبقة"))
+                .mapNotNull { it.text }
             assertTrue(
-                "exact plot result missing",
+                "exact plot result missing; visible=$visibleTexts",
                 device.wait(
                     Until.hasObject(By.textContains("1 — طبقة BuildingNumber")),
                     5_000,
