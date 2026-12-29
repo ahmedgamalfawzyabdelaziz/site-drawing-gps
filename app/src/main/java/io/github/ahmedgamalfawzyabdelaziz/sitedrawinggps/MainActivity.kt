@@ -157,6 +157,9 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.findRoute
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.roadLayersByName
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.suggestRoadLayers
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldRecomputeRoute
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.writeStateAtomically
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.chooseStateFile
 import java.io.File
 import java.util.Locale
 import java.net.HttpURLConnection
@@ -574,11 +577,17 @@ private fun App() {
     var showSearchLayers by remember { mutableStateOf(false) }
     var renameLayerTarget by remember { mutableStateOf<String?>(null) }
     var renameLayerText by remember { mutableStateOf("") }
-    // Unsaved-changes tracking: renames/hidden/calibration mark
-    // dirty instead of saving silently; closing or opening
-    // another drawing asks «حفظ التغييرات؟» first.
+    // Unsaved-changes tracking (v0.5.1): every change autosaves
+    // immediately to a draft state file, so a process kill /
+    // recents swipe / flat battery cannot lose a calibration
+    // made on site. The «حفظ التغييرات؟» prompt only decides
+    // promote-draft-to-saved vs discard-and-revert.
     var stateDirty by remember { mutableStateOf(false) }
     var pendingCloseAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Assigned once saveState is defined below; markDirty is
+    // only called from event handlers after composition.
+    val autosaveDraft = remember { object { var fn: (() -> Boolean)? = null } }
+    val discardChanges = remember { object { var fn: (() -> Unit)? = null } }
     // Road route for the current stakeout target, recomputed
     // as GPS moves; null = straight-line fallback (explained).
     var roadRoute by remember { mutableStateOf<RouteResult?>(null) }
@@ -587,12 +596,27 @@ private fun App() {
         object {
             var key: String? = null
             var graph: RoadGraph? = null
+            var routeKey: String? = null
+            var routeAtMs: Long = 0L
+            var routeFrom: Pt? = null
+            var routeFound: Boolean? = null
+            var routeLogAtMs: Long = 0L
         }
     }
     fun layerLabel(name: String): String =
         layerDisplayNames[name]?.takeIf { it.isNotBlank() } ?: name
     fun markDirty() {
         stateDirty = true
+        // Persist NOW (draft), never only at close time.
+        val ok = autosaveDraft.fn?.invoke() ?: false
+        if (!ok) {
+            DiagLog.log(context, "state: autosave-draft failed")
+            Toast.makeText(
+                context,
+                "تعذر الحفظ التلقائي لتغييرات اللوحة؛ احفظ يدويًا من «طبقات»",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
     val hiddenEntities = remember { mutableStateListOf<Int>() }
     val extracted = remember { mutableStateListOf<ExtractedPoint>() }
@@ -1224,9 +1248,18 @@ private fun App() {
     fun storageFile(d: LoadedDrawing): File =
         File(context.filesDir, "drawing-${d.fingerprint}.json")
 
-    fun saveState() {
-        val d = drawing ?: return
-        try {
+    fun draftFile(d: LoadedDrawing): File =
+        File(context.filesDir, "drawing-${d.fingerprint}.draft.json")
+
+    /**
+     * Write current state. [draft]=true is the immediate
+     * autosave (process-kill proof); false promotes to the
+     * saved file and clears the draft. Returns success —
+     * callers must not claim «اتحفظت» on false (v0.5.1).
+     */
+    fun saveState(draft: Boolean = false): Boolean {
+        val d = drawing ?: return false
+        return try {
             val root = JSONObject()
             root.put("name", d.name)
             calibration?.let { cal ->
@@ -1285,12 +1318,19 @@ private fun App() {
                     }
                 },
             )
-            storageFile(d).writeText(root.toString())
-            stateDirty = false
-        } catch (_: Exception) {
-            // Persistence is best-effort; the drawing itself is untouched.
+            val target = if (draft) draftFile(d) else storageFile(d)
+            val ok = writeStateAtomically(target, root.toString())
+            if (ok && !draft) {
+                draftFile(d).delete()
+                stateDirty = false
+            }
+            ok
+        } catch (e: Exception) {
+            DiagLog.logThrowable(context, "state: save failed draft=$draft", e)
+            false
         }
     }
+    autosaveDraft.fn = { saveState(draft = true) }
 
     /** Run [action] now, or ask to save first when dirty. */
     fun guardUnsaved(action: () -> Unit) {
@@ -1318,26 +1358,32 @@ private fun App() {
             title = { Text("حفظ التغييرات؟") },
             text = {
                 Text(
-                    "عندك تغييرات على اللوحة دي لسه ما اتحفظتش " +
-                        "(أسماء طبقات/عناصر مخفية/معايرة). الحفظ بيبقى " +
-                        "في ملف حالة اللوحة على الجهاز؛ ملفك الأصلي " +
-                        "ما بيتعدلش أبدًا.",
+                    "عندك تغييرات على اللوحة دي (أسماء طبقات/عناصر " +
+                        "مخفية/معايرة) محفوظة تلقائيًا كمسودة على " +
+                        "الجهاز. «حفظ» يثبتها، و«تجاهل» يرجع لآخر " +
+                        "حالة محفوظة. ملفك الأصلي ما بيتعدلش أبدًا.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    saveState()
-                    val action = pendingCloseAction
-                    pendingCloseAction = null
-                    toast("اتحفظت تغييرات اللوحة")
-                    DiagLog.log(context, "state: saved-on-close")
-                    action?.invoke()
+                    if (saveState()) {
+                        val action = pendingCloseAction
+                        pendingCloseAction = null
+                        toast("اتحفظت تغييرات اللوحة")
+                        DiagLog.log(context, "state: saved-on-close")
+                        action?.invoke()
+                    } else {
+                        toast("تعذر حفظ تغييرات اللوحة؛ لسه موجودة كمسودة، حاول تاني")
+                        DiagLog.log(context, "state: save-on-close failed")
+                    }
                 }) { Text("حفظ") }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        stateDirty = false
+                        // Truly revert to last saved (v0.5.1):
+                        // delete draft + reload saved state.
+                        discardChanges.fn?.invoke()
                         val action = pendingCloseAction
                         pendingCloseAction = null
                         DiagLog.log(context, "state: discarded-on-close")
@@ -1386,7 +1432,7 @@ private fun App() {
                     }
                     markDirty()
                     renameLayerTarget = null
-                    toast("اتسمت الطبقة «${layerLabel(renameTarget)}»؛ هتتسأل عن الحفظ قبل القفل")
+                    toast("اتسمت الطبقة «${layerLabel(renameTarget)}»؛ اتحفظت تلقائيًا كمسودة")
                     DiagLog.log(context, "layer: renamed")
                 }) { Text("حفظ الاسم") }
             },
@@ -1398,7 +1444,7 @@ private fun App() {
         )
     }
 
-    fun loadState(d: LoadedDrawing) {
+    fun loadState(d: LoadedDrawing, preferDraft: Boolean = true) {
         calibration = null
         calibrationNote = "لا معايرة بعد"
         extracted.clear()
@@ -1417,8 +1463,18 @@ private fun App() {
         roadGraphCache.graph = null
         stateDirty = false
         try {
-            val file = storageFile(d)
-            if (!file.exists()) return
+            // A leftover draft = autosaved changes that survived
+            // a process kill; restore them and stay dirty until
+            // promoted or discarded (v0.5.1).
+            val file = if (preferDraft) {
+                chooseStateFile(storageFile(d), draftFile(d))
+            } else {
+                storageFile(d).takeIf { it.exists() }
+            } ?: return
+            if (file == draftFile(d)) {
+                stateDirty = true
+                DiagLog.log(context, "state: draft-restored")
+            }
             val root = JSONObject(file.readText())
             root.optJSONObject("calibration")?.let { c ->
                 val matrix = io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Affine(
@@ -1505,8 +1561,20 @@ private fun App() {
         calibration = cal
         calibrationNote =
             "ربط تلقائي: إحداثيات اللوحة حزام أحمر (يحتاج نقطة تحقق)"
-        saveState()
+        // Persist immediately; keep an existing draft a draft
+        // so unpromoted user changes are not silently promoted.
+        if (draftFile(d).exists()) saveState(draft = true) else saveState()
         return true
+    }
+
+    discardChanges.fn = {
+        val d = drawing
+        if (d != null) {
+            draftFile(d).delete()
+            loadState(d, preferDraft = false)
+            if (calibration == null) tryAutoBind(d)
+            stateDirty = false
+        }
     }
 
     fun onDrawingLoaded(d: LoadedDrawing) {
@@ -2300,6 +2368,23 @@ private fun App() {
         }
         val fp = drawing!!.fingerprint
         val key = fp + "|" + effective.sorted().joinToString(",")
+        // Throttle (v0.5.1): GPS fixes ~1/sec must not rerun
+        // A* + log every fix; recompute on key change, 5s, or
+        // 10m moved. The kept route is at most that stale.
+        val routeKey = key + "|" + target.x + "," + target.y
+        val mpu = calibration?.scale() ?: 1.0
+        val moved = roadGraphCache.routeFrom?.let {
+            hypot(gp.x - it.x, gp.y - it.y)
+        } ?: Double.MAX_VALUE
+        if (!shouldRecomputeRoute(
+                roadGraphCache.routeKey == routeKey,
+                roadGraphCache.routeAtMs,
+                System.currentTimeMillis(),
+                moved, mpu,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         val result = kotlinx.coroutines.withContext(
             kotlinx.coroutines.Dispatchers.Default,
         ) {
@@ -2316,21 +2401,34 @@ private fun App() {
                     roadGraphCache.graph = it
                 }
             }
-            graph?.let { findRoute(it, gp, target) }
+            // Cap straight snap legs at 500m: beyond that the
+            // "route" would mostly be a straight cut, so fall
+            // back honestly instead (v0.5.1).
+            graph?.let { findRoute(it, gp, target, maxSnapUnits = 500.0 / mpu) }
         }
+        roadGraphCache.routeKey = routeKey
+        roadGraphCache.routeAtMs = System.currentTimeMillis()
+        roadGraphCache.routeFrom = gp
         roadRoute = result
         roadRouteNote = when {
             result != null && chosen.isEmpty() ->
                 "التوجيه على طبقات طرق مقترحة بالاسم؛ عدّلها من «طبقات»"
             result != null -> null
             else ->
-                "لا يوجد طريق متصل في اللوحة بين مكانك والهدف؛ " +
-                    "الخط المستقيم تقريبي"
+                "لا يوجد طريق متصل في اللوحة بين مكانك والهدف " +
+                    "(أو الطريق أبعد من 500 م)؛ الخط المستقيم تقريبي"
         }
-        DiagLog.log(
-            context,
-            "route: found=${result != null} layers=${effective.size}",
-        )
+        val nowMsRoute = System.currentTimeMillis()
+        if (roadGraphCache.routeFound != (result != null) ||
+            nowMsRoute - roadGraphCache.routeLogAtMs >= 30_000L
+        ) {
+            roadGraphCache.routeFound = result != null
+            roadGraphCache.routeLogAtMs = nowMsRoute
+            DiagLog.log(
+                context,
+                "route: found=${result != null} layers=${effective.size}",
+            )
+        }
     }
 
     /** Screen tap -> plane coords (undo 3D tilt) -> drawing. */
@@ -2988,6 +3086,9 @@ private fun App() {
                     val route = roadRoute
                     if (route != null && route.points.size >= 2) {
                         // Walking route along road lines (v0.5.0).
+                        // Straight snap legs (GPS->road, road->
+                        // target) are drawn dashed red, distinct
+                        // from the solid on-road part (v0.5.1).
                         val path = Path()
                         route.points.forEachIndexed { idx, pt ->
                             val q = sp(pt.x, pt.y)
@@ -3005,6 +3106,28 @@ private fun App() {
                                     ),
                             ),
                         )
+                        val legDash = androidx.compose.ui.graphics
+                            .PathEffect.dashPathEffect(
+                                floatArrayOf(10f, 12f),
+                            )
+                        route.startSnapPoint?.let { s ->
+                            if (gp != null && route.startLegUnits > 0.5) {
+                                drawLine(
+                                    Color(0xFFFF453A),
+                                    sp(gp.x, gp.y), sp(s.x, s.y),
+                                    strokeWidth = 5f, pathEffect = legDash,
+                                )
+                            }
+                        }
+                        route.endSnapPoint?.let { s ->
+                            if (route.endLegUnits > 0.5) {
+                                drawLine(
+                                    Color(0xFFFF453A),
+                                    sp(s.x, s.y), tp,
+                                    strokeWidth = 5f, pathEffect = legDash,
+                                )
+                            }
+                        }
                     } else if (gp != null && calibration != null) {
                         val gq = sp(gp.x, gp.y)
                         drawLine(
@@ -3795,8 +3918,34 @@ private fun App() {
                                     " • بعد %.0f م $side"
                                         .format(td * calibration!!.scale())
                                 } ?: ""
-                            "🎯 $stakeLabel: على الطريق باقي $routeText" +
-                                "$turnText" +
+                            // Honest legs (v0.5.1): never label
+                            // the whole route on-road when part
+                            // is a straight cut to/from the road.
+                            val scaleNow = calibration!!.scale()
+                            val startLegM = route.startLegUnits * scaleNow
+                            val endLegM = route.endLegUnits * scaleNow
+                            val legText = buildString {
+                                if (startLegM > 2.0) {
+                                    append(
+                                        " • جزء مستقيم حتى الطريق %.0f م"
+                                            .format(startLegM),
+                                    )
+                                }
+                                if (endLegM > 2.0) {
+                                    append(
+                                        " • وجزء مستقيم بعد الطريق %.0f م"
+                                            .format(endLegM),
+                                    )
+                                }
+                            }
+                            val roadM = route.roadLengthUnits * scaleNow
+                            val headText = if (legText.isEmpty()) {
+                                "🎯 $stakeLabel: على الطريق باقي $routeText"
+                            } else {
+                                "🎯 $stakeLabel: باقي $routeText " +
+                                    "(منها على الطريق %.0f م)".format(roadM)
+                            }
+                            headText + legText + turnText +
                                 (roadRouteNote?.let { " • $it" } ?: "")
                         } else {
                             "🎯 $stakeLabel: باقي $distText • اتجاه " +
@@ -4109,9 +4258,13 @@ private fun App() {
                         }
                         if (stateDirty) {
                             Chip("حفظ التغييرات", selected = true) {
-                                saveState()
-                                toast("اتحفظت تغييرات اللوحة")
-                                DiagLog.log(context, "state: saved-manual")
+                                if (saveState()) {
+                                    toast("اتحفظت تغييرات اللوحة")
+                                    DiagLog.log(context, "state: saved-manual")
+                                } else {
+                                    toast("تعذر حفظ تغييرات اللوحة؛ لسه موجودة كمسودة")
+                                    DiagLog.log(context, "state: save-manual failed")
+                                }
                             }
                         }
                         val matchingLayers = vector.layers
@@ -4651,7 +4804,7 @@ private fun App() {
                                     "معايرة 3 نقط محفوظة (مقياس ${"%.3f".format(cal.scale())} م/وحدة). " +
                                         "الخطأ الصفري رياضي ولا يقيس الجودة؛ تحقق بنقطة رابعة معلومة."
                                 markDirty()
-                                toast("اتطبقت المعايرة؛ هتتسأل عن الحفظ قبل القفل")
+                                toast("اتطبقت المعايرة؛ اتحفظت تلقائيًا كمسودة")
                             }
                         }
                     },
@@ -4694,7 +4847,7 @@ private fun App() {
                                     calibrationNote =
                                         "ربط حزام أحمر بإزاحة E=$e N=$n (يحتاج نقطة تحقق)"
                                     markDirty()
-                                    toast("اتطبق الربط؛ هتتسأل عن الحفظ قبل القفل")
+                                    toast("اتطبق الربط؛ اتحفظت تلقائيًا كمسودة")
                                 }
                             }
                         },
@@ -4754,7 +4907,7 @@ private fun App() {
                                 )
                                 checkpointLabel = ""
                                 markDirty()
-                                toast("اتسجلت نقطة التحقق؛ هتتسأل عن الحفظ قبل القفل")
+                                toast("اتسجلت نقطة التحقق؛ اتحفظت تلقائيًا كمسودة")
                             }
                         },
                     ) { Text("سجّل") }

@@ -131,10 +131,12 @@ fun buildRoadGraph(
     fun cellKey(cx: Int, cy: Int): Long =
         (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
     segs.forEachIndexed { idx, s ->
-        val x0 = floor((min(s.a.x, s.b.x) - minX) / cell).toInt()
-        val x1 = floor((max(s.a.x, s.b.x) - minX) / cell).toInt()
-        val y0 = floor((min(s.a.y, s.b.y) - minY) / cell).toInt()
-        val y1 = floor((max(s.a.y, s.b.y) - minY) / cell).toInt()
+        // Bbox expanded by snapTol so near-touching (not quite
+        // intersecting) segment pairs still get tested (v0.5.1).
+        val x0 = floor((min(s.a.x, s.b.x) - snapTol - minX) / cell).toInt()
+        val x1 = floor((max(s.a.x, s.b.x) + snapTol - minX) / cell).toInt()
+        val y0 = floor((min(s.a.y, s.b.y) - snapTol - minY) / cell).toInt()
+        val y1 = floor((max(s.a.y, s.b.y) + snapTol - minY) / cell).toInt()
         for (cx in x0..x1) for (cy in y0..y1) {
             grid.getOrPut(cellKey(cx, cy)) { ArrayList() }.add(idx)
         }
@@ -145,9 +147,21 @@ fun buildRoadGraph(
             val a = bucket[i]; val b = bucket[j]
             val key = (min(a, b).toLong() shl 32) or max(a, b).toLong()
             if (!tested.add(key)) continue
-            val hit = segmentIntersection(segs[a], segs[b]) ?: continue
-            if (hit.first > 1e-9 && hit.first < 1 - 1e-9) splits[a].add(hit.first)
-            if (hit.second > 1e-9 && hit.second < 1 - 1e-9) splits[b].add(hit.second)
+            val hit = segmentIntersection(segs[a], segs[b])
+            if (hit != null) {
+                if (hit.first > 1e-9 && hit.first < 1 - 1e-9) splits[a].add(hit.first)
+                if (hit.second > 1e-9 && hit.second < 1 - 1e-9) splits[b].add(hit.second)
+            } else {
+                // No true intersection: still connect when an
+                // endpoint nearly touches the other segment, or
+                // collinear segments overlap on the same axis
+                // (v0.5.1 audit: false «لا يوجد طريق متصل» with
+                // the road drawn in front of the user). Splitting
+                // at the projection lets node merging within
+                // snapTol join the pieces.
+                addNearTouchSplits(segs[a], segs[b], snapTol, splits[b])
+                addNearTouchSplits(segs[b], segs[a], snapTol, splits[a])
+            }
         }
     }
 
@@ -225,6 +239,31 @@ private fun segmentIntersection(a: Seg, b: Seg): Pair<Double, Double>? {
     return t.coerceIn(0.0, 1.0) to u.coerceIn(0.0, 1.0)
 }
 
+/**
+ * Split [onto] where an endpoint of [from] projects within
+ * [tol] of it — near-touching T junctions and collinear
+ * overlaps both reduce to this. Endpoints projecting outside
+ * the segment interior are left to node merging.
+ */
+private fun addNearTouchSplits(
+    from: Seg,
+    onto: Seg,
+    tol: Double,
+    splits: MutableSet<Double>,
+) {
+    val dx = onto.b.x - onto.a.x
+    val dy = onto.b.y - onto.a.y
+    val len2 = dx * dx + dy * dy
+    if (len2 < 1e-18) return
+    for (p in listOf(from.a, from.b)) {
+        val t = ((p.x - onto.a.x) * dx + (p.y - onto.a.y) * dy) / len2
+        if (t <= 1e-9 || t >= 1 - 1e-9) continue
+        val qx = onto.a.x + dx * t
+        val qy = onto.a.y + dy * t
+        if (hypot(p.x - qx, p.y - qy) <= tol) splits.add(t)
+    }
+}
+
 data class RouteResult(
     /** Polyline GPS -> road -> ... -> target, drawing units. */
     val points: List<Pt>,
@@ -236,18 +275,57 @@ data class RouteResult(
     val nextTurnDistanceUnits: Double?,
     /** -1 left, 0 straight-ish, +1 right at that turn. */
     val nextTurnDirection: Int,
+    /** Straight leg GPS -> road (not on a road), units. */
+    val startLegUnits: Double = 0.0,
+    /** Straight leg road -> target (not on a road), units. */
+    val endLegUnits: Double = 0.0,
+    /** Length actually along road lines, units. */
+    val roadLengthUnits: Double = 0.0,
+    /** Where the start straight leg meets the road. */
+    val startSnapPoint: Pt? = null,
+    /** Where the road part ends before the final leg. */
+    val endSnapPoint: Pt? = null,
 )
+
+/**
+ * Route recompute throttle (v0.5.1): GPS fixes arrive ~1/sec;
+ * a full A* + log line every fix is waste. Recompute only
+ * when the target/layers key changed, 5s passed, or the user
+ * moved at least 10m since the last compute.
+ */
+fun shouldRecomputeRoute(
+    sameKey: Boolean,
+    lastComputeMs: Long,
+    nowMs: Long,
+    movedUnits: Double,
+    metresPerUnit: Double,
+): Boolean {
+    if (!sameKey || lastComputeMs <= 0L) return true
+    if (nowMs - lastComputeMs >= 5_000L) return true
+    return movedUnits * metresPerUnit >= 10.0
+}
 
 /**
  * A* route from [from] to [to] along [graph]. Null when the
  * graph is empty or the snapped points sit on disconnected
  * road pieces — the caller falls back honestly.
  */
-fun findRoute(graph: RoadGraph, from: Pt, to: Pt): RouteResult? {
+fun findRoute(
+    graph: RoadGraph,
+    from: Pt,
+    to: Pt,
+    maxSnapUnits: Double = Double.POSITIVE_INFINITY,
+): RouteResult? {
     if (graph.nodes.isEmpty() || graph.segments.isEmpty()) return null
     val straight = hypot(to.x - from.x, to.y - from.y)
     val startSnap = snapToGraph(graph, from) ?: return null
     val endSnap = snapToGraph(graph, to) ?: return null
+    // Snap legs are straight lines, possibly through buildings:
+    // cap them and always report them (v0.5.1 audit) instead of
+    // labelling the whole route "on road".
+    if (startSnap.dist > maxSnapUnits || endSnap.dist > maxSnapUnits) {
+        return null
+    }
 
     // Virtual start/end connect to both endpoints of their
     // snapped sub-segment with along-road weights.
@@ -319,13 +397,8 @@ fun findRoute(graph: RoadGraph, from: Pt, to: Pt): RouteResult? {
         points.add(to)
     }
     val simplified = simplifyRoute(points)
-    var length = 0.0
-    for (i in 1 until simplified.size) {
-        length += hypot(
-            simplified[i].x - simplified[i - 1].x,
-            simplified[i].y - simplified[i - 1].y,
-        )
-    }
+    val roadLength = dist[goal]
+    val length = roadLength + startSnap.dist + endSnap.dist
     // First turn: vertex where direction changes by > 25°.
     var turnDist: Double? = null
     var turnDir = 0
@@ -352,10 +425,21 @@ fun findRoute(graph: RoadGraph, from: Pt, to: Pt): RouteResult? {
             break
         }
     }
-    return RouteResult(simplified, length, straight, turnDist, turnDir)
+    return RouteResult(
+        simplified, length, straight, turnDist, turnDir,
+        startLegUnits = startSnap.dist,
+        endLegUnits = endSnap.dist,
+        roadLengthUnits = roadLength,
+        startSnapPoint = startSnap.point,
+        endSnapPoint = endSnap.point,
+    )
 }
 
-private class Snap(val point: Pt, val links: List<Pair<Int, Double>>)
+private class Snap(
+    val point: Pt,
+    val links: List<Pair<Int, Double>>,
+    val dist: Double,
+)
 
 /** Nearest point on any split edge, linked to its endpoints. */
 private fun snapToGraph(graph: RoadGraph, p: Pt): Snap? {
@@ -379,6 +463,7 @@ private fun snapToGraph(graph: RoadGraph, p: Pt): Snap? {
             best = Snap(
                 q,
                 listOf(u to segLen * t, v to segLen * (1 - t)),
+                d,
             )
         }
     }

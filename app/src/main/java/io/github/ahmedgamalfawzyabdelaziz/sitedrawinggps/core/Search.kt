@@ -72,8 +72,15 @@ fun searchEntities(
         val text = e.text
         if (text != null) {
             val t = normalizeSearchText(text)
+            // Exact numeric match ignores leading zeros: plot
+            // "030" written in the drawing is plot 30 (v0.5.1
+            // audit), but 130/300 still never match "30".
+            val numericExact = q.all { it.isDigit() } &&
+                t.isNotEmpty() && t.all { it.isDigit() } &&
+                t.trimStart('0').ifEmpty { "0" } ==
+                q.trimStart('0').ifEmpty { "0" }
             score = when {
-                t == q -> 0
+                t == q || numericExact -> 0
                 exact -> -1
                 t.startsWith(q) -> 1
                 t.contains(q) -> 2

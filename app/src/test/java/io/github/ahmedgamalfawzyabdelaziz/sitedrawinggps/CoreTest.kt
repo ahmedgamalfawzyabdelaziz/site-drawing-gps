@@ -49,6 +49,9 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.findRoute
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.roadLayersByName
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.suggestRoadLayers
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldRecomputeRoute
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.writeStateAtomically
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.chooseStateFile
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
@@ -1446,5 +1449,131 @@ class CoreTest {
         assertTrue(g3.arrived)
         assertEquals(null, g3.relativeDeg)
         assertEquals(null, g3.deviationUnits)
+    }
+
+    @Test
+    fun searchExactNumberIgnoresLeadingZeros() {
+        // v0.5.1 audit: plot written "030" must match "30",
+        // while 130/300 still never do.
+        val entities = listOf(
+            Entity("text", "T", listOf(Pt(0.0, 0.0)), text = "030"),
+            Entity("text", "T", listOf(Pt(10.0, 0.0)), text = "130"),
+            Entity("text", "T", listOf(Pt(20.0, 0.0)), text = "300"),
+            Entity("text", "T", listOf(Pt(30.0, 0.0)), text = "0030"),
+        )
+        assertEquals(
+            listOf(0, 3),
+            searchEntities(entities, "30", layers = setOf("T"), exact = true),
+        )
+        assertEquals(
+            listOf(0, 3),
+            searchEntities(entities, "٠٣٠", layers = setOf("T"), exact = true),
+        )
+    }
+
+    @Test
+    fun roadGraphConnectsNearTouchAndCollinearOverlap() {
+        fun line(vararg pts: Pair<Double, Double>) =
+            Entity("line", "ROADS", pts.map { Pt(it.first, it.second) })
+        // Near-touch T: branch endpoint stops 0.6 short of the
+        // main road (tol 1.0) — used to report no connected road.
+        val nearTouch = buildRoadGraph(
+            listOf(
+                line(0.0 to 0.0, 100.0 to 0.0),
+                line(50.0 to 50.0, 50.0 to 0.6),
+            ),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        val r1 = findRoute(nearTouch, Pt(50.0, 50.0), Pt(100.0, 0.0))
+        assertTrue(r1 != null)
+        assertEquals(100.0, r1!!.lengthUnits, 2.0)
+        // Collinear overlapping segments on the same axis.
+        val overlap = buildRoadGraph(
+            listOf(
+                line(0.0 to 0.0, 100.0 to 0.0),
+                line(50.0 to 0.0, 150.0 to 0.0),
+                line(150.0 to 0.0, 150.0 to 50.0),
+            ),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        val r2 = findRoute(overlap, Pt(0.0, 0.0), Pt(150.0, 50.0))
+        assertTrue(r2 != null)
+        assertEquals(200.0, r2!!.lengthUnits, 1.0)
+        // A real gap beyond tolerance stays disconnected.
+        val gap = buildRoadGraph(
+            listOf(
+                line(0.0 to 0.0, 100.0 to 0.0),
+                line(50.0 to 50.0, 50.0 to 5.0),
+            ),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        assertEquals(null, findRoute(gap, Pt(50.0, 50.0), Pt(100.0, 0.0)))
+    }
+
+    @Test
+    fun routeReportsStraightSnapLegsAndCapsThem() {
+        fun line(vararg pts: Pair<Double, Double>) =
+            Entity("line", "ROADS", pts.map { Pt(it.first, it.second) })
+        val graph = buildRoadGraph(
+            listOf(line(0.0 to 0.0, 100.0 to 0.0)),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        // GPS 30 off-road, target 40 off-road: legs reported,
+        // road part separate, total = legs + road.
+        val r = findRoute(graph, Pt(0.0, 30.0), Pt(100.0, 40.0))
+        assertTrue(r != null)
+        r!!
+        assertEquals(30.0, r.startLegUnits, 0.01)
+        assertEquals(40.0, r.endLegUnits, 0.01)
+        assertEquals(100.0, r.roadLengthUnits, 0.01)
+        assertEquals(170.0, r.lengthUnits, 0.01)
+        assertTrue(r.startSnapPoint != null && r.endSnapPoint != null)
+        // Snap beyond the cap: no route labelled on-road.
+        assertEquals(
+            null,
+            findRoute(graph, Pt(0.0, 600.0), Pt(100.0, 0.0), maxSnapUnits = 500.0),
+        )
+    }
+
+    @Test
+    fun routeRecomputeThrottle() {
+        // Same key, 1s later, moved 2m: skip (GPS 1/sec spam).
+        assertTrue(!shouldRecomputeRoute(true, 1_000, 2_000, 2.0, 1.0))
+        // 5s passed: recompute. Moved 10m: recompute.
+        assertTrue(shouldRecomputeRoute(true, 1_000, 6_000, 0.0, 1.0))
+        assertTrue(shouldRecomputeRoute(true, 1_000, 2_000, 10.0, 1.0))
+        // New target/layers or first compute: always.
+        assertTrue(shouldRecomputeRoute(false, 1_000, 2_000, 0.0, 1.0))
+        assertTrue(shouldRecomputeRoute(true, 0, 2_000, 0.0, 1.0))
+    }
+
+    @Test
+    fun stateDraftAutosaveSurvivesAndDiscardReverts() {
+        val dir = java.nio.file.Files.createTempDirectory("state-test").toFile()
+        try {
+            val saved = File(dir, "drawing-x.json")
+            val draft = File(dir, "drawing-x.draft.json")
+            // Nothing yet: no file to load.
+            assertEquals(null, chooseStateFile(saved, draft))
+            // Saved calibration, then an autosaved draft change:
+            // draft wins on reload (process-kill recovery).
+            assertTrue(writeStateAtomically(saved, "saved-v1"))
+            assertTrue(writeStateAtomically(draft, "draft-v2"))
+            assertEquals(draft, chooseStateFile(saved, draft))
+            assertEquals("draft-v2", chooseStateFile(saved, draft)!!.readText())
+            // Discard = delete draft: last saved is what loads.
+            assertTrue(draft.delete())
+            assertEquals(saved, chooseStateFile(saved, draft))
+            assertEquals("saved-v1", chooseStateFile(saved, draft)!!.readText())
+            // Atomic overwrite keeps content exact, no tmp left.
+            assertTrue(writeStateAtomically(saved, "saved-v3"))
+            assertEquals("saved-v3", saved.readText())
+            assertTrue(dir.listFiles()!!.none { it.name.endsWith(".tmp") })
+            // Honest failure: parent is a file, write must fail.
+            val blocker = File(dir, "blocker").apply { writeText("x") }
+            assertTrue(!writeStateAtomically(File(blocker, "s.json"), "y"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
