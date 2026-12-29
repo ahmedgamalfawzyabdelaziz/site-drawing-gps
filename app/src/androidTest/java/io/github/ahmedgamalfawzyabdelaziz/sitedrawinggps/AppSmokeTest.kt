@@ -1979,7 +1979,16 @@ class AppSmokeTest {
             val w = device.displayWidth
             val h = device.displayHeight
             var picked = false
-            outer@ for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f, 0.25f, 0.80f)) {
+            // Two grid rounds (v0.5.1 CI flake: one round picked
+            // nothing on a slow emulator); refit between rounds.
+            outer@ for (round in 0..1) {
+              if (round > 0) {
+                device.findObject(By.desc("ملاءمة الشاشة"))?.let {
+                    device.click(it.visibleBounds.centerX(), it.visibleBounds.centerY())
+                }
+                Thread.sleep(900)
+              }
+              for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f, 0.25f, 0.80f)) {
                 for (fx in listOf(0.55f, 0.45f, 0.65f, 0.35f, 0.75f)) {
                     // input tap: a short tap the gesture detector
                     // accepts (<400ms, no move); UiAutomator click
@@ -1996,6 +2005,7 @@ class AppSmokeTest {
                         break@outer
                     }
                 }
+              }
             }
             assertTrue("no element picked on sample", picked)
             assertTrue(
