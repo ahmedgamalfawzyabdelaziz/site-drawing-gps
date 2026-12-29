@@ -2317,10 +2317,11 @@ class AppSmokeTest {
             Thread.sleep(900)
             // Filter to the number layer so its chips are
             // unambiguous among the other rows.
-            val layerField = device.findObject(By.text("ابحث عن طبقة"))
-            layerField?.click()
-            Thread.sleep(500)
-            device.executeShellCommand("input text NOTES")
+            val layerField = device.wait(
+                Until.findObject(By.desc("خانة بحث الطبقات")), 5_000,
+            )
+            assertTrue("layer search field missing", layerField != null)
+            layerField.text = "NOTES"
             Thread.sleep(900)
             val rename = device.wait(
                 Until.findObject(By.desc("تسمية طبقة NOTES")), 5_000,
@@ -2365,10 +2366,8 @@ class AppSmokeTest {
             )
             Thread.sleep(700)
             // Re-filter to the roads layer for its chip.
-            device.findObject(By.text("NOTES"))?.click()
-            Thread.sleep(400)
-            repeat(5) { device.pressDelete() }
-            device.executeShellCommand("input text ROADS")
+            device.findObject(By.desc("خانة بحث الطبقات"))
+                ?.text = "ROADS"
             Thread.sleep(900)
             var roadChip = device.findObject(By.text("طريق"))
             repeat(5) {

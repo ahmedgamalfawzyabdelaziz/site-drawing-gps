@@ -4072,7 +4072,10 @@ private fun App() {
                             value = layerSearch,
                             onValueChange = { layerSearch = it; layerLimit = 200 },
                             label = { Text("ابحث عن طبقة") },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .semantics {
+                                    contentDescription = "خانة بحث الطبقات"
+                                },
                             singleLine = true,
                         )
                         Text(
