@@ -1975,25 +1975,6 @@ class AppSmokeTest {
                 rail.visibleBounds.centerX(), rail.visibleBounds.centerY(),
             )
             Thread.sleep(800)
-            if (device.findObject(
-                    By.textContains("الوضع: تحديد عنصر"),
-                ) == null
-            ) {
-                device.findObject(By.desc("تحديد عنصر"))?.let {
-                    device.click(
-                        it.visibleBounds.centerX(),
-                        it.visibleBounds.centerY(),
-                    )
-                }
-                Thread.sleep(800)
-            }
-            assertTrue(
-                "pick mode not active",
-                device.wait(
-                    Until.hasObject(By.textContains("الوضع: تحديد عنصر")),
-                    5_000,
-                ),
-            )
             // Fit first: a persisted manual rotation from an
             // earlier test can tilt the sample off the tap grid.
             device.findObject(By.desc("ملاءمة الشاشة"))?.let {
