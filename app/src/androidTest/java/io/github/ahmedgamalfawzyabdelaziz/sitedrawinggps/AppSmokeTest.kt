@@ -2344,12 +2344,12 @@ class AppSmokeTest {
             )
             // Row may sit below the fold after the rename
             // dialog/keyboard: scroll the panel until found.
-            var plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+            var plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
             repeat(5) {
                 if (plotChip == null) {
                     device.swipe(300, 1400, 300, 700, 20)
                     Thread.sleep(700)
-                    plotChip = device.findObject(By.desc("طبقة أرقام NOTES"))
+                    plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
                 }
             }
             assertTrue("plot chip missing", plotChip != null)
@@ -2359,12 +2359,12 @@ class AppSmokeTest {
                 plotChip.visibleBounds.centerY(),
             )
             Thread.sleep(700)
-            var roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+            var roadChip = device.findObject(By.text("طريق"))
             repeat(5) {
                 if (roadChip == null) {
                     device.swipe(300, 1400, 300, 700, 20)
                     Thread.sleep(700)
-                    roadChip = device.findObject(By.desc("طبقة طريق ROADS"))
+                    roadChip = device.findObject(By.text("طريق"))
                 }
             }
             if (roadChip != null) {
