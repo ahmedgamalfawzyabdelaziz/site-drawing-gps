@@ -2325,10 +2325,18 @@ class AppSmokeTest {
             Thread.sleep(600)
             device.executeShellCommand("input text NOTES")
             Thread.sleep(900)
-            // Filter must actually narrow to the NOTES row.
+            // Filter must narrow to one row: one plot chip.
+            // (Suggested-road chips may still name other layers.)
+            var plotChips = device.findObjects(By.text("رقم قطعة/مبنى"))
+            repeat(5) {
+                if (plotChips.size != 1) {
+                    Thread.sleep(800)
+                    plotChips = device.findObjects(By.text("رقم قطعة/مبنى"))
+                }
+            }
             assertTrue(
-                "layer filter did not narrow",
-                device.wait(Until.gone(By.text("PLOTS")), 5_000),
+                "layer filter did not narrow: ${plotChips.size} rows",
+                plotChips.size == 1,
             )
             val rename = device.wait(
                 Until.findObject(By.desc("تسمية طبقة NOTES")), 5_000,
