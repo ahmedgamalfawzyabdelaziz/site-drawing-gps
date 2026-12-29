@@ -2342,14 +2342,30 @@ class AppSmokeTest {
                     5_000,
                 ),
             )
-            // Row may sit below the fold after the rename
-            // dialog/keyboard: scroll the panel until found.
-            var plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
-            repeat(5) {
+            // The plot chip of the renamed row: nearest chip
+            // below the renamed layer label (scroll to reveal).
+            var plotChip: androidx.test.uiautomator.UiObject2? = null
+            repeat(6) {
                 if (plotChip == null) {
-                    device.swipe(300, 1400, 300, 700, 20)
-                    Thread.sleep(700)
-                    plotChip = device.findObject(By.text("رقم قطعة/مبنى"))
+                    val label = device.findObject(
+                        By.textContains("BuildingNumber"),
+                    )
+                    if (label != null) {
+                        plotChip = device
+                            .findObjects(By.text("رقم قطعة/مبنى"))
+                            .filter {
+                                it.visibleBounds.centerY() >
+                                    label.visibleBounds.centerY()
+                            }
+                            .minByOrNull {
+                                it.visibleBounds.centerY() -
+                                    label.visibleBounds.centerY()
+                            }
+                    }
+                    if (plotChip == null) {
+                        device.swipe(300, 1400, 300, 700, 20)
+                        Thread.sleep(700)
+                    }
                 }
             }
             assertTrue("plot chip missing", plotChip != null)
