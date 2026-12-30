@@ -1,0 +1,149 @@
+job=emulator-test status=success sha=ae2be1f9242dd856e836d13d0b276bcec9c0a7ce ref=refs/tags/v0.5.2
+Starting a Gradle Daemon (subsequent builds will be faster)
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugResValues
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:generateDebugResources
+> Task :app:packageDebugResources
+> Task :app:mergeDebugResources
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:parseDebugLocalResources
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:javaPreCompileDebug
+> Task :app:checkDebugAndroidTestAarMetadata
+> Task :app:processDebugManifestForPackage
+> Task :app:generateDebugAndroidTestResValues
+> Task :app:mapDebugAndroidTestSourceSetPaths
+> Task :app:generateDebugAndroidTestResources
+> Task :app:mergeDebugAndroidTestResources
+> Task :app:processDebugAndroidTestManifest
+> Task :app:javaPreCompileDebugAndroidTest
+> Task :app:mergeDebugShaders
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:processDebugAndroidTestResources
+> Task :app:processDebugResources
+> Task :app:fetchLibreDwg
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:desugarDebugFileDependencies
+> Task :app:mergeDebugJniLibFolders
+> Task :app:checkDebugDuplicateClasses
+> Task :app:mergeDebugNativeLibs
+> Task :app:compressDebugAssets
+> Task :app:mergeLibDexDebug
+
+> Task :app:stripDebugDebugSymbols
+Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so.
+
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:mergeDebugAndroidTestShaders
+> Task :app:compileDebugAndroidTestShaders NO-SOURCE
+> Task :app:generateDebugAndroidTestAssets UP-TO-DATE
+> Task :app:mergeDebugAndroidTestAssets
+> Task :app:desugarDebugAndroidTestFileDependencies
+> Task :app:compressDebugAndroidTestAssets
+> Task :app:checkDebugAndroidTestDuplicateClasses
+> Task :app:mergeDebugAndroidTestJniLibFolders
+> Task :app:mergeExtDexDebugAndroidTest
+> Task :app:mergeLibDexDebugAndroidTest
+> Task :app:mergeDebugAndroidTestNativeLibs NO-SOURCE
+> Task :app:stripDebugAndroidTestDebugSymbols NO-SOURCE
+> Task :app:validateSigningDebugAndroidTest
+> Task :app:writeDebugAndroidTestSigningConfigVersions
+> Task :app:mergeExtDexDebug
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/site-drawing-gps/site-drawing-gps/app/src/main/java/io/github/ahmedgamalfawzyabdelaziz/sitedrawinggps/MainActivity.kt:722:48 This declaration needs opt-in. Its usage should be marked with '@kotlinx.coroutines.ExperimentalCoroutinesApi' or '@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)'
+
+> Task :app:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:dexBuilderDebug
+> Task :app:mergeDebugGlobalSynthetics
+> Task :app:processDebugJavaRes
+> Task :app:mergeProjectDexDebug
+> Task :app:mergeDebugJavaResource
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:compileDebugAndroidTestKotlin
+> Task :app:compileDebugAndroidTestJavaWithJavac NO-SOURCE
+> Task :app:dexBuilderDebugAndroidTest
+> Task :app:mergeDebugAndroidTestGlobalSynthetics
+> Task :app:processDebugAndroidTestJavaRes
+> Task :app:mergeDebugAndroidTestJavaResource
+> Task :app:mergeProjectDexDebugAndroidTest
+> Task :app:packageDebugAndroidTest
+> Task :app:createDebugAndroidTestApkListingFileRedirect
+[EmulatorConsole]: Failed to start Emulator console for 5554
+
+> Task :app:connectedDebugAndroidTest
+Starting 26 tests on emulator-5554 - 16
+
+emulator-5554 - 16 Tests 0/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 3/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 4/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 5/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 6/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 8/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 10/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 13/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 15/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 16/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 17/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 18/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 19/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 20/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 21/26 completed. (0 skipped) (0 failed)
+emulator-5554 - 16 Tests 23/26 completed. (0 skipped) (0 failed)
+Finished 26 tests on emulator-5554 - 16
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__reactivecircus_android-emulator-runner-1798611510324.json
+
+BUILD SUCCESSFUL in 5m 33s
+64 actionable tasks: 64 executed
+12-30 06:20:30.296   573  1144 D OomAdjuster: Not killing cached processes
+12-30 06:20:37.301   573  1144 D OomAdjuster: Not killing cached processes
+12-30 06:20:42.461   573  1077 D OomAdjuster: Not killing cached processes
+12-30 06:20:49.564   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:20:57.038   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:21:02.839   573   777 D OomAdjuster: Not killing cached processes
+12-30 06:21:08.371   573  2469 D OomAdjuster: Not killing cached processes
+12-30 06:21:13.378   573  1020 D OomAdjuster: Not killing cached processes
+12-30 06:21:18.435   573   777 D OomAdjuster: Not killing cached processes
+12-30 06:21:23.916   573  1639 D OomAdjuster: Not killing cached processes
+12-30 06:21:30.929   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:21:37.299   573  1018 D OomAdjuster: Not killing cached processes
+12-30 06:21:44.754   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:21:52.362   573  1144 D OomAdjuster: Not killing cached processes
+12-30 06:21:57.366   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:22:08.351   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:22:17.298   573  1077 D OomAdjuster: Not killing cached processes
+12-30 06:22:22.558   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:22:32.361   573   630 D OomAdjuster: Not killing cached processes
+12-30 06:22:37.369   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:22:42.375   573  1144 D OomAdjuster: Not killing cached processes
+12-30 06:22:47.432   573  2006 D OomAdjuster: Not killing cached processes
+12-30 06:22:53.345   573   673 D OomAdjuster: Not killing cached processes
+12-30 06:23:01.134   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:23:07.325   573  1144 D OomAdjuster: Not killing cached processes
+12-30 06:23:12.398   573  1639 D OomAdjuster: Not killing cached processes
+12-30 06:23:19.339   573   673 D OomAdjuster: Not killing cached processes
+12-30 06:23:29.769   573   718 D OomAdjuster: Not killing cached processes
+12-30 06:23:34.882   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:23:42.731   573   718 D OomAdjuster: Not killing cached processes
+12-30 06:23:54.143   573   665 D OomAdjuster: Not killing cached processes
+12-30 06:23:55.527   573  1144 I ActivityManager: Killing 4289:com.android.webview:sandboxed_process0:org.chromium.content.app.SandboxedProcessService0:1/u0a106i1 (adj 0): isolated not needed
+12-30 06:23:57.068   573  1077 I ActivityManager: Force stopping io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps appid=10106 user=0: finished inst
+12-30 06:23:57.075   573  1077 I ActivityManager: Killing 2731:io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps/u0a106 (adj 0): stop io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps due to finished inst
+12-30 06:23:57.076   573  1077 I ActivityManager: Killing 3014:io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps:dwg/u0a106 (adj 905): stop io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps due to finished inst
+12-30 06:23:57.429   573   673 I ActivityManager: Force stopping io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps appid=10106 user=-1: deletePackageX
+12-30 06:23:57.498   573   698 I ActivityManager: Force stopping io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps appid=10106 user=0: pkg removed
+12-30 06:23:57.581   573   673 I ActivityManager: Force stopping io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.test appid=10107 user=-1: deletePackageX
+12-30 06:23:57.587   573   673 I ActivityManager: Killing 2821:io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.test/u0a107 (adj 900): stop io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.test due to deletePackageX
+12-30 06:23:57.691   573   698 I ActivityManager: Force stopping io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.test appid=10107 user=0: pkg removed
