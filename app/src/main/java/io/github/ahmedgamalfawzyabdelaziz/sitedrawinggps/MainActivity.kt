@@ -159,7 +159,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.suggestRoadLayers
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldRecomputeRoute
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.writeStateAtomically
-import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.chooseStateFile
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.loadStateWithFallback
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.autosavedMessage
 import java.io.File
 import java.util.Locale
 import java.net.HttpURLConnection
@@ -605,7 +606,8 @@ private fun App() {
     }
     fun layerLabel(name: String): String =
         layerDisplayNames[name]?.takeIf { it.isNotBlank() } ?: name
-    fun markDirty() {
+    /** Returns whether the immediate draft autosave worked. */
+    fun markDirty(): Boolean {
         stateDirty = true
         // Persist NOW (draft), never only at close time.
         val ok = autosaveDraft.fn?.invoke() ?: false
@@ -617,6 +619,7 @@ private fun App() {
                 Toast.LENGTH_LONG,
             ).show()
         }
+        return ok
     }
     val hiddenEntities = remember { mutableStateListOf<Int>() }
     val extracted = remember { mutableStateListOf<ExtractedPoint>() }
@@ -1430,9 +1433,11 @@ private fun App() {
                     } else {
                         layerDisplayNames[renameTarget] = newName
                     }
-                    markDirty()
+                    val savedOk = markDirty()
                     renameLayerTarget = null
-                    toast("اتسمت الطبقة «${layerLabel(renameTarget)}»؛ اتحفظت تلقائيًا كمسودة")
+                    autosavedMessage(
+                        "اتسمت الطبقة «${layerLabel(renameTarget)}»", savedOk,
+                    )?.let { toast(it) }
                     DiagLog.log(context, "layer: renamed")
                 }) { Text("حفظ الاسم") }
             },
@@ -1445,37 +1450,36 @@ private fun App() {
     }
 
     fun loadState(d: LoadedDrawing, preferDraft: Boolean = true) {
-        calibration = null
-        calibrationNote = "لا معايرة بعد"
-        extracted.clear()
-        checkpoints.clear()
-        hiddenEntities.clear()
-        pickedIndex = null
-        layerDisplayNames.clear()
-        plotLayer = null
-        roadLayers.clear()
-        searchLayers.clear()
-        searchScopePlotOnly = false
-        searchExactOverride = null
-        roadRoute = null
-        roadRouteNote = null
-        roadGraphCache.key = null
-        roadGraphCache.graph = null
-        stateDirty = false
-        try {
-            // A leftover draft = autosaved changes that survived
-            // a process kill; restore them and stay dirty until
-            // promoted or discarded (v0.5.1).
-            val file = if (preferDraft) {
-                chooseStateFile(storageFile(d), draftFile(d))
-            } else {
-                storageFile(d).takeIf { it.exists() }
-            } ?: return
-            if (file == draftFile(d)) {
-                stateDirty = true
-                DiagLog.log(context, "state: draft-restored")
-            }
-            val root = JSONObject(file.readText())
+        fun resetState() {
+            calibration = null
+            calibrationNote = "لا معايرة بعد"
+            extracted.clear()
+            checkpoints.clear()
+            hiddenEntities.clear()
+            pickedIndex = null
+            layerDisplayNames.clear()
+            plotLayer = null
+            roadLayers.clear()
+            searchLayers.clear()
+            searchScopePlotOnly = false
+            searchExactOverride = null
+            roadRoute = null
+            roadRouteNote = null
+            roadGraphCache.key = null
+            roadGraphCache.graph = null
+            stateDirty = false
+        }
+        resetState()
+        // A leftover draft = autosaved changes that survived a
+        // process kill; restore them and stay dirty until
+        // promoted or discarded (v0.5.1). A corrupt draft falls
+        // back to the last saved state instead of blocking it
+        // (v0.5.2 audit).
+        val loaded = loadStateWithFallback(
+            storageFile(d), draftFile(d), preferDraft,
+        ) { text ->
+            resetState()
+            val root = JSONObject(text)
             root.optJSONObject("calibration")?.let { c ->
                 val matrix = io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.Affine(
                     c.getDouble("a"), c.getDouble("b"), c.getDouble("c"),
@@ -1540,7 +1544,15 @@ private fun App() {
                     )
                 }
             }
-        } catch (_: Exception) {
+        }
+        if (loaded != null && loaded.second) {
+            stateDirty = true
+            DiagLog.log(context, "state: draft-restored")
+        } else if (loaded == null &&
+            (storageFile(d).exists() || draftFile(d).exists())
+        ) {
+            resetState()
+            DiagLog.log(context, "state: saved-state-unreadable")
         }
     }
 
@@ -4803,8 +4815,8 @@ private fun App() {
                                 calibrationNote =
                                     "معايرة 3 نقط محفوظة (مقياس ${"%.3f".format(cal.scale())} م/وحدة). " +
                                         "الخطأ الصفري رياضي ولا يقيس الجودة؛ تحقق بنقطة رابعة معلومة."
-                                markDirty()
-                                toast("اتطبقت المعايرة؛ اتحفظت تلقائيًا كمسودة")
+                                autosavedMessage("اتطبقت المعايرة", markDirty())
+                                    ?.let { toast(it) }
                             }
                         }
                     },
@@ -4846,8 +4858,8 @@ private fun App() {
                                     calibration = cal
                                     calibrationNote =
                                         "ربط حزام أحمر بإزاحة E=$e N=$n (يحتاج نقطة تحقق)"
-                                    markDirty()
-                                    toast("اتطبق الربط؛ اتحفظت تلقائيًا كمسودة")
+                                    autosavedMessage("اتطبق الربط", markDirty())
+                                        ?.let { toast(it) }
                                 }
                             }
                         },
@@ -4906,8 +4918,8 @@ private fun App() {
                                     ),
                                 )
                                 checkpointLabel = ""
-                                markDirty()
-                                toast("اتسجلت نقطة التحقق؛ اتحفظت تلقائيًا كمسودة")
+                                autosavedMessage("اتسجلت نقطة التحقق", markDirty())
+                                    ?.let { toast(it) }
                             }
                         },
                     ) { Text("سجّل") }

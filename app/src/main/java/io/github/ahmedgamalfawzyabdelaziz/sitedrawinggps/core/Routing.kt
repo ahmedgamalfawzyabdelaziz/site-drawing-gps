@@ -332,8 +332,31 @@ fun findRoute(
     val n = graph.nodes.size
     val start = n
     val goal = n + 1
+    // Same sub-segment: both snap points split that segment,
+    // so the route runs directly along it between them.
+    // Linking only to the segment endpoints looped to the far
+    // end and back (v0.5.2 audit: segment 100, user at 40,
+    // target at 60, route claimed 100 instead of 20).
+    val sameEdgeDirect: Double? =
+        if ((startSnap.edgeU == endSnap.edgeU && startSnap.edgeV == endSnap.edgeV) ||
+            (startSnap.edgeU == endSnap.edgeV && startSnap.edgeV == endSnap.edgeU)
+        ) {
+            val startPos = startSnap.t * startSnap.segLen
+            val endPos = if (endSnap.edgeU == startSnap.edgeU) {
+                endSnap.t * endSnap.segLen
+            } else {
+                (1.0 - endSnap.t) * endSnap.segLen
+            }
+            abs(endPos - startPos)
+        } else {
+            null
+        }
     fun neighbours(u: Int): List<Pair<Int, Double>> = when (u) {
-        start -> startSnap.links
+        start -> if (sameEdgeDirect != null) {
+            startSnap.links + (goal to sameEdgeDirect)
+        } else {
+            startSnap.links
+        }
         goal -> emptyList()
         else -> {
             val base = graph.adjacency.getOrElse(u) { emptyList() }
@@ -439,6 +462,11 @@ private class Snap(
     val point: Pt,
     val links: List<Pair<Int, Double>>,
     val dist: Double,
+    /** Split edge this snap lies on, with its parameter. */
+    val edgeU: Int,
+    val edgeV: Int,
+    val t: Double,
+    val segLen: Double,
 )
 
 /** Nearest point on any split edge, linked to its endpoints. */
@@ -464,6 +492,7 @@ private fun snapToGraph(graph: RoadGraph, p: Pt): Snap? {
                 q,
                 listOf(u to segLen * t, v to segLen * (1 - t)),
                 d,
+                u, v, t, segLen,
             )
         }
     }

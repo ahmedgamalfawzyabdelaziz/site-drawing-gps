@@ -52,6 +52,8 @@ import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.stakeoutGuidance
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.shouldRecomputeRoute
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.writeStateAtomically
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.chooseStateFile
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.loadStateWithFallback
+import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.autosavedMessage
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.compareVersions
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.isNewerVersion
 import io.github.ahmedgamalfawzyabdelaziz.sitedrawinggps.core.parseReleaseJson
@@ -1572,6 +1574,86 @@ class CoreTest {
             // Honest failure: parent is a file, write must fail.
             val blocker = File(dir, "blocker").apply { writeText("x") }
             assertTrue(!writeStateAtomically(File(blocker, "s.json"), "y"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+    @Test
+    fun routeSameSegmentGoesDirectNotLoopToEnd() {
+        fun line(vararg pts: Pair<Double, Double>) =
+            Entity("line", "ROADS", pts.map { Pt(it.first, it.second) })
+        // v0.5.2 audit: segment 100, user at 40, target at 60
+        // on the SAME street — route is 20 along the segment,
+        // not 100 looping to the far end and back.
+        val graph = buildRoadGraph(
+            listOf(line(0.0 to 0.0, 100.0 to 0.0)),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        val r = findRoute(graph, Pt(40.0, 0.0), Pt(60.0, 0.0))
+        assertTrue(r != null)
+        assertEquals(20.0, r!!.roadLengthUnits, 0.01)
+        assertEquals(20.0, r.lengthUnits, 0.01)
+        assertTrue(r.points.none { it.x > 60.01 || it.x < 39.99 })
+        // Reverse direction on the same segment.
+        val rev = findRoute(graph, Pt(60.0, 0.0), Pt(40.0, 0.0))
+        assertEquals(20.0, rev!!.lengthUnits, 0.01)
+        // Long segment, both interior, off-road legs included.
+        val long = buildRoadGraph(
+            listOf(line(0.0 to 0.0, 2000.0 to 0.0)),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        val lr = findRoute(long, Pt(400.0, 5.0), Pt(600.0, -5.0))
+        assertEquals(200.0, lr!!.roadLengthUnits, 0.01)
+        assertEquals(210.0, lr.lengthUnits, 0.01)
+        // Same segment with an intersection split between the
+        // snap points still routes straight along it.
+        val split = buildRoadGraph(
+            listOf(
+                line(0.0 to 0.0, 100.0 to 0.0),
+                line(50.0 to -50.0, 50.0 to 50.0),
+            ),
+            setOf("ROADS"), snapTol = 1.0,
+        )
+        val sr = findRoute(split, Pt(40.0, 0.0), Pt(60.0, 0.0))
+        assertEquals(20.0, sr!!.lengthUnits, 0.01)
+    }
+
+    @Test
+    fun corruptDraftFallsBackToSavedState() {
+        val dir = java.nio.file.Files.createTempDirectory("state-fallback").toFile()
+        try {
+            val saved = File(dir, "drawing-x.json")
+            val draft = File(dir, "drawing-x.draft.json")
+            fun parse(text: String): String {
+                if (!text.startsWith("{")) throw IllegalArgumentException("corrupt")
+                return text
+            }
+            // Corrupt draft must not block the saved state.
+            saved.writeText("{saved}")
+            draft.writeText("not-json{{{")
+            val loaded = loadStateWithFallback(saved, draft, parse = ::parse)
+            assertEquals("{saved}" to false, loaded)
+            // Readable draft still wins and reports fromDraft.
+            draft.writeText("{draft}")
+            assertEquals(
+                "{draft}" to true,
+                loadStateWithFallback(saved, draft, parse = ::parse),
+            )
+            // Discard path (preferDraft=false) ignores the draft.
+            assertEquals(
+                "{saved}" to false,
+                loadStateWithFallback(saved, draft, preferDraft = false, parse = ::parse),
+            )
+            // Both corrupt: null, caller resets honestly.
+            saved.writeText("junk")
+            draft.writeText("junk")
+            assertEquals(null, loadStateWithFallback(saved, draft, parse = ::parse))
+            // Autosave wording: success claimed only on success.
+            assertEquals(
+                "اتطبقت المعايرة؛ اتحفظت تلقائيًا كمسودة",
+                autosavedMessage("اتطبقت المعايرة", true),
+            )
+            assertEquals(null, autosavedMessage("اتطبقت المعايرة", false))
         } finally {
             dir.deleteRecursively()
         }
