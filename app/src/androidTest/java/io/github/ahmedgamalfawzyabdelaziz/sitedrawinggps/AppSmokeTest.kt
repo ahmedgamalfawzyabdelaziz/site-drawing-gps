@@ -1988,12 +1988,27 @@ class AppSmokeTest {
             var picked = false
             // Two grid rounds (v0.5.1 CI flake: one round picked
             // nothing on a slow emulator); refit between rounds.
-            outer@ for (round in 0..1) {
+            outer@ for (round in 0..2) {
               if (round > 0) {
                 device.findObject(By.desc("ملاءمة الشاشة"))?.let {
                     device.click(it.visibleBounds.centerX(), it.visibleBounds.centerY())
                 }
                 Thread.sleep(900)
+              }
+              // v0.5.2 CI flake: pick mode must still be on
+              // before the tap grid; re-enable only if the mode
+              // pill says it is not (rail tap toggles).
+              if (device.findObject(
+                      By.textContains("الوضع: تحديد عنصر"),
+                  ) == null
+              ) {
+                device.findObject(By.desc("تحديد عنصر"))?.let {
+                    device.click(
+                        it.visibleBounds.centerX(),
+                        it.visibleBounds.centerY(),
+                    )
+                }
+                Thread.sleep(800)
               }
               for (fy in listOf(0.35f, 0.45f, 0.55f, 0.65f, 0.30f, 0.75f, 0.25f, 0.80f)) {
                 for (fx in listOf(0.55f, 0.45f, 0.65f, 0.35f, 0.75f)) {
